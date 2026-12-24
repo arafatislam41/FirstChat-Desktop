@@ -1,5 +1,13 @@
 # Windows beta test record
 
+## Beta 2 · Local synthetic verification
+
+All 60 .NET cases passed. New cases include incoming messages during initial stabilization, voice exports, repeated players sharing an ID, missed and video calls, cancellation followed by database reopen, stale writers, missing IDs, reordered anchors and incremental updates spanning multiple windows. A 1,000-message scenario injected five call interruptions and scroll jumps. Expected and actual both equalled 1,000 with 500 self sends and no duplicates. A separate test held a call overlay for 90 simulated polls with no scroll or increase. Delays were simulated in these cases.
+
+The WebView2 self-test exercises audio elements, English and Bengali voice controls, call cards, an incoming call dialog, plain text mentioning a call and a quoted player. The test uses a local synthetic page. Actual call UI, every language variant and real-time recovery in a live chat remain unverified for this build.
+
+## Beta 1 · Earlier results
+
 Run dotnet test FirstChat.Desktop.sln -c Release. All 49 cases passed locally. Coverage includes route rejection, event exclusion, individual attachment and caption handling, repeated photo, link and reel IDs versus separate sends, sender totals, SQLite reopen, rollback, overlap, gaps, incremental work, cancellation and recovery. This does not cover every platform layout.
 
 The packaged installed and portable executables passed isolated synthetic acceptance. The harness rendered 12 screens, switched languages and themes, hid and restored the shell, checked queue admission, exported JSON, CSV, XLSX, HTML and PDF, counted 100 messages including 50 self sends, and exercised search through exhaustion and earliest accessible selection. The installer passed same-version reinstall and removal. Visual samples in assets contain synthetic data only.

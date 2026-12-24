@@ -5,7 +5,7 @@ namespace FirstChat;
 
 public record ReleaseInfo(string Tag, string Page, string Notes, Uri Url, string Digest, long Size)
 {
-    static readonly HttpClient web = new() { Timeout = TimeSpan.FromMinutes(10), DefaultRequestHeaders = { { "User-Agent", "FirstChat-Desktop/1.0.0-beta.1" } } };
+    static readonly HttpClient web = new() { Timeout = TimeSpan.FromMinutes(10), DefaultRequestHeaders = { { "User-Agent", "FirstChat-Desktop/1.0.0-beta.2" } } };
     const string Repo = "arafatislam41/FirstChat-Desktop";
     public static async Task<ReleaseInfo?> Check(bool beta)
     {
@@ -16,7 +16,7 @@ public record ReleaseInfo(string Tag, string Page, string Notes, Uri Url, string
             var tag = r.GetProperty("tag_name").GetString()!;
             var m = Regex.Match(tag, @"^v(\d+\.\d+\.\d+)(?:-beta\.(\d+))?$");
             if (!m.Success || !Version.TryParse(m.Groups[1].Value, out var version) || version < new Version(1, 0, 0)) continue;
-            if (m.Groups[2].Success && (!beta || version == new Version(1, 0, 0) && int.Parse(m.Groups[2].Value) <= 1)) continue;
+            if (m.Groups[2].Success && (!beta || version == new Version(1, 0, 0) && int.Parse(m.Groups[2].Value) <= 2)) continue;
             string name = $"FirstChat-Desktop-Setup-{tag}-x64.exe";
             foreach (var asset in r.GetProperty("assets").EnumerateArray())
             {

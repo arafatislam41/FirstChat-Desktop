@@ -3,7 +3,7 @@ Set-Location -LiteralPath (Split-Path $PSScriptRoot)
 $root=Join-Path (Resolve-Path artifacts) ('qa-'+[guid]::NewGuid().ToString('N'))
 $target=Join-Path $root 'installed'
 $portable=Join-Path $root 'portable'
-$setup=(Resolve-Path artifacts/FirstChat-Desktop-Setup-v1.0.0-beta.1-x64.exe).Path
+$setup=(Resolve-Path artifacts/FirstChat-Desktop-Setup-v1.0.0-beta.2-x64.exe).Path
 $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{86B11339-771B-43D7-AB30-DDA6E361F0E7}_is1'
 if(Test-Path -LiteralPath $key){throw 'A user installation already exists. Use a clean test account.'}
 if((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).FirstChatDesktop){throw 'Existing startup setting. Use a clean account.'}
@@ -28,7 +28,7 @@ Invoke-LocalTest "$target\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTAR
 Start-Sleep -Seconds 2
 if((Test-Path "$target\FirstChat.Desktop.exe") -or (Test-Path -LiteralPath $key)){throw 'Uninstall incomplete'}
 'Uninstalled isolated copy'
-[IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path artifacts/FirstChat-Desktop-v1.0.0-beta.1-x64.zip).Path,$portable)
+[IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path artifacts/FirstChat-Desktop-v1.0.0-beta.2-x64.zip).Path,$portable)
 Invoke-LocalTest "$portable\FirstChat.Desktop.exe" ('--self-test "' + $root + '\portable-test"')
 Get-Content "$root\portable-test\acceptance.txt"
 'PASS setup, reinstall, removal and portable'

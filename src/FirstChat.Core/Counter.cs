@@ -9,10 +9,11 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
         var clock = Stopwatch.StartNew(); var cp = start;
         var thread = start.Thread;
         if (Token.Thread(thread) != thread && thread != "https://fixture.invalid/t/test") throw new InvalidDataException("Invalid route");
-        int idle = 0, gaps = 0, stable = 0, waiting = 0, continuous = 0, nudges = 0;
+        int restarts = 0, idle = 0, gaps = 0, stable = 0, waiting = 0, continuous = 0, nudges = 0;
         bool ready = false, seeking = start.Previous.Length > 0 && !incremental;
         string[] before = [], latest = [], anchor = incremental ? start.Latest : start.Previous;
         string signature = "";
+        string? snapshotTip = null;
         double lastPosition = double.NaN, lastHeight = 0;
         var additions = new List<Item>();
         void Report(Stage s, string detail, int count = 0)
@@ -26,6 +27,8 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
         }
         try
         {
+            if (start.Total > 0 && !incremental && !seeking)
+                return Finish(Stage.STALLED, "Missing checkpoint. Use a separate full recount.");
             if (incremental && (start.State != "COMPLETED" || anchor.Length == 0 || anchor.Any(k => k[0] != 'I') || start.Ambiguous))
                 return Finish(Stage.STALLED, "Update requires stable identifiers and verified history. Recount instead.");
             Report(Stage.INITIALIZING, "Checking thread"); if (!incremental) store.Save(cp);
@@ -38,22 +41,45 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                 {
                     f = await adapter.ObserveAsync(thread, ct);
                     if (f.Route != thread) return Finish(Stage.WAITING_FOR_CONVERSATION, "Thread changed");
+                    if (f.CallActive)
+                    {
+                        stable = 0;
+                        Report(Stage.RECOVERING, "Call in progress. Waiting without counting.");
+                        await control.Wait(2000, ct);
+                        continue;
+                    }
                     if (f.Busy || f.Rows.Length == 0) throw new CoverageException("Waiting for records");
+                    // Transient unkeyed call banners must never become anchors.
+                    var visible = f.Rows.Where(x => !x.Event || x.Stable).ToArray();
+                    if (visible.Length == 0 || visible.Any(x => !x.Stable))
+                        throw new CoverageException("Waiting for stable message IDs");
+                    var groups = visible.GroupBy(x => x.Id, StringComparer.Ordinal).ToArray();
+                    if (groups.Any(g => g.Any(x => x.Role != g.First().Role || x.Event != g.First().Event)))
+                        throw new CoverageException("Conflicting sender or event");
+                    f = f with { Rows = groups.Select(g => g.First()).ToArray() };
                     waiting = 0;
                 }
                 catch (Exception e) when (e is TimeoutException or CoverageException or System.Runtime.InteropServices.COMException)
                 {
+                    stable = 0;
                     if (++waiting > 15) return Finish(Stage.STALLED, "Page unavailable. Reopen the selected chat and resume.");
                     Report(Stage.RECOVERING, "Waiting for a stable transcript");
                     await control.Wait(Math.Min(4000, waiting * 450), ct); continue;
                 }
+                if (control.Paused) continue;
                 var rows = f.Rows; var keys = rows.Select(x => x.Key).ToArray();
                 if (!ready)
                 {
                     if (!f.Bottom) { await adapter.MoveAsync(thread, "latest", ct); stable = 0; }
                     else
                     {
-                        var value = Token.Hash(string.Join('|', keys) + f.Height);
+                        // Freeze at the first reliable bottom even if the chat keeps receiving messages.
+                        snapshotTip ??= keys[^1];
+                        int tip = Array.IndexOf(keys, snapshotTip);
+                        if (tip < 0) return Finish(Stage.STALLED, "Initial message no longer visible.");
+                        keys = keys[..(tip + 1)];
+                        rows = rows[..(tip + 1)];
+                        var value = Token.Hash(string.Join('|', keys));
                         stable = signature == value ? stable + 1 : 0; signature = value;
                         if (stable >= 2) { ready = true; latest = keys; stable = 0; }
                     }
@@ -72,13 +98,29 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     if (cut >= 0 && cut + 1 < keys.Length) { rows = rows[..(cut + 1)]; keys = keys[..(cut + 1)]; }
                 }
                 var match = MessageIdentityEngine.Align(before, keys);
-                if (match.Uncertain && !match.Gap) cp = cp with { Ambiguous = true };
-                if (match.Gap || incremental && match.Uncertain)
+                if (match.Gap || match.Uncertain)
                 {
-                    if (++gaps > 9) return Finish(Stage.STALLED, "History gap. Saved before the gap.");
-                    Report(Stage.RECOVERING, "Rechecking overlap");
-                    if (gaps % 2 == 0) await adapter.MoveAsync(thread, "backtrack", ct);
-                    await control.Wait(700 * gaps, ct); continue;
+                    stable = 0;
+                    if (++gaps > 3)
+                    {
+                        if (incremental || cp.Previous.Length == 0 || ++restarts > 2)
+                            return Finish(Stage.STALLED, "History gap. Last verified count preserved.");
+                        ready = false;
+                        seeking = true;
+                        before = [];
+                        anchor = cp.Previous;
+                        signature = "";
+                        snapshotTip = null;
+                        idle = gaps = continuous = nudges = 0;
+                        Report(Stage.RECOVERING, "Finding the saved boundary. Count frozen.");
+                        await adapter.MoveAsync(thread, "latest", ct);
+                    }
+                    else
+                    {
+                        Report(Stage.RECOVERING, "Rechecking overlap");
+                        if (gaps == 2) await adapter.MoveAsync(thread, "backtrack", ct);
+                    }
+                    await control.Wait(700 * Math.Max(1, gaps), ct); continue;
                 }
                 gaps = 0;
                 if (incremental || seeking)
@@ -86,37 +128,50 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     if (keys.Any(k => k[0] != 'I') || anchor.Length == 0 || anchor[0][0] != 'I') return Finish(Stage.STALLED, "No stable recovery anchor. Use full recount.");
                     var point = incremental ? anchor[^1] : anchor[0];
                     int at = Array.IndexOf(keys, point);
+                    // When the update edge first appears at the top of a window,
+                    // collect only newer rows and wait for its older neighbours.
                     if (incremental)
                     {
                         var part = at < 0 ? rows[..match.Take] : rows[(at + 1)..Math.Max(at + 1, match.Take)];
                         additions.AddRange(part);
                         if (additions.Count > 50000) return Finish(Stage.STALLED, "Large update. Use a full recount.");
                     }
-                    if (at >= 0)
+                    if (at >= 0 && (!incremental || at + 1 >= Math.Min(3, anchor.Length)))
                     {
                         var savedSegment = incremental ? anchor.TakeLast(Math.Min(3, anchor.Length)).ToArray() : anchor.Take(3).ToArray();
                         int from = incremental ? at - savedSegment.Length + 1 : at;
-                        if (from < 0 || !keys.Skip(from).Take(savedSegment.Length).SequenceEqual(savedSegment) || !store.Has(cp.Id, point)) return Finish(Stage.STALLED, "Boundary mismatch. Use full recount.");
+                        if (from < 0 || !keys.Skip(from).Take(savedSegment.Length).SequenceEqual(savedSegment) || savedSegment.Any(key => !store.Has(cp.Id, key))) return Finish(Stage.STALLED, "Boundary mismatch. Use full recount.");
                         if (incremental)
                         {
-                            cp = store.Commit(cp with { Latest = latest, State = "COMPLETED" }, additions, cp.Previous, names, ct);
+                            if (additions.Any(x => store.Has(cp.Id, x.Key)))
+                                return Finish(Stage.STALLED, "Unexpected old message after the update boundary.");
+                            cp = store.Commit(cp with { State = "COMPLETED" }, additions, cp.Previous, names, ct, latest);
                             return Finish(Stage.COMPLETED, "New records added. Older edits and deletions were not rechecked.");
                         }
+                        if (keys.Take(at).Any(k => store.Has(cp.Id, k)))
+                            return Finish(Stage.STALLED, "Reordered history. Saved count preserved.");
                         seeking = false;
+                        // Only saved records can be used as future recovery anchors.
+                        keys = keys[..(at + savedSegment.Length)];
                         cp = store.Commit(cp, rows[..at], keys, names, ct);
+                        if (at > 0) restarts = 0;
                     }
                     else Report(Stage.RECOVERING, "Seeking saved boundary without adding records");
                 }
                 else if (match.Take > 0)
                 {
-                    cp = store.Commit(cp with { Latest = cp.Latest.Length == 0 ? latest : cp.Latest, Ambiguous = cp.Ambiguous || match.Uncertain }, rows[..match.Take], keys, names, ct);
+                    if (keys.Take(match.Take).Any(k => store.Has(cp.Id, k)))
+                        return Finish(Stage.STALLED, "Repeated history before the boundary.");
+                    cp = store.Commit(cp, rows[..match.Take], keys, names, ct, cp.Latest.Length == 0 ? latest : null);
+                    // Limit retries per saved edge, not per multi-hour conversation.
+                    restarts = 0;
                     Report(Stage.PROCESSING_MESSAGES, "Saved overlapping batch", match.Take);
                 }
                 bool moved = lastPosition != f.Position || lastHeight != f.Height || match.Take > 0;
                 idle = moved ? 0 : idle + 1;
-                if (lastHeight != f.Height || match.Take > 0) continuous = 0; else if (++continuous > 160 && Math.Abs(f.Position - lastPosition) < 1) return Finish(Stage.STALLED, "No new history evidence");
+                if (match.Take > 0) continuous = 0; else if (++continuous > 160) return Finish(Stage.STALLED, "No new history evidence");
                 lastHeight = f.Height; lastPosition = f.Position;
-                before = keys;
+                if (match.Take > 0) before = keys;
                 stable = f.Top && f.Evidence && !moved ? stable + 1 : 0;
                 if (stable >= 5)
                 {

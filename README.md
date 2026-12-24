@@ -13,6 +13,8 @@
 [![Version](https://img.shields.io/badge/version-1.0.0--beta.1-orange)](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.1)
 ![Downloads](https://img.shields.io/github/downloads/arafatislam41/FirstChat-Desktop/total)
 
+The working tree contains beta 2 recovery changes. The published downloads below are beta 1.
+
 **[Download installer](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.1/FirstChat-Desktop-Setup-v1.0.0-beta.1-x64.exe) · [Portable ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.1/FirstChat-Desktop-v1.0.0-beta.1-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.1/SHA256SUMS.txt)**
 
 [বাংলা নির্দেশিকা](README.bn.md) · [Installation](docs/INSTALL.md) · [Known limitations](docs/RELEASE.md) · [Privacy](PRIVACY.md)
@@ -45,8 +47,9 @@ Use only conversations you have permission to process. Sign in on the provider p
 1. Open Messenger in FirstChat. Sign in yourself, restore any secure history and open one conversation you have permission to process.
 2. Choose **Select conversation** and verify the selection. Opening a conversation can mark it read.
 3. Under **Message counter**, start a full recount. Leave the embedded conversation unchanged. Minimize to tray to keep working.
-4. Restore from the tray and check the task state and coverage before interpreting totals. A stalled task can be incomplete even when all sender subtotals add up.
-5. Select a history entry for analytics or save a local report. For offline work, import readable JSON parts for one conversation.
+4. New messages arriving after the initial boundary are excluded. Use **Update new messages** after a completed scan. Recognized voice notes count once and call events are separate.
+5. Restore from the tray and check the task state and coverage before interpreting totals. A stalled task can be incomplete even when all sender subtotals add up.
+6. Select a history entry for analytics or save a local report. For offline work, import readable JSON parts for one conversation.
 
 ![Analytics from the synthetic test](assets/analytics.png)
 
@@ -54,7 +57,8 @@ Use only conversations you have permission to process. Sign in on the provider p
 
 | Test | Result |
 | --- | --- |
-| Local unit and integration suite | 49 passed, 0 failed |
+| Local beta 2 suite | 60 passed, 0 failed |
+| Repeated interruption fixture | 1,000 messages, five jumps and calls, no duplicate count |
 | Synthetic storage benchmark | Up to 1,100,000 records, no detected count or sender mismatch |
 | Hidden WebView2 fixture | 70,980 of 70,980 records in 30 minutes |
 | Windows 11 x64 packaging | Setup, reinstall, uninstall and portable launch passed |

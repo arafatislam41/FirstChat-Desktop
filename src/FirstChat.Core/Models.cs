@@ -28,7 +28,7 @@ public static class Token
         return uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
     }
 }
-public record Frame(string Route, Item[] Rows, bool Bottom, bool Top, bool Evidence, bool Busy, bool Reverse, double Position = 0, double Height = 0);
+public record Frame(string Route, Item[] Rows, bool Bottom, bool Top, bool Evidence, bool Busy, bool Reverse, double Position = 0, double Height = 0, bool CallActive = false);
 public record Checkpoint(string Id, string Thread, string Mode, string[] Latest, string[] Previous, long Total = 0, long Mine = 0, long Other = 0, long Unknown = 0, long Duplicates = 0, bool Ambiguous = false, long Seconds = 0, string State = "CREATED", long Updated = 0, string? Cursor = null, long? Oldest = null, long? Newest = null, long LastProgress = 0)
 {
     public static Checkpoint New(string thread, string mode = "Count") => new(Guid.NewGuid().ToString("N"), thread, mode, [], []);
@@ -42,34 +42,15 @@ public static class MessageIdentityEngine
     {
         if (current.Length == 0) return new(0, 0, true, true);
         if (before.Length == 0) return new(0, current.Length, false, current.Any(x => x.StartsWith('F')));
-        int[] fail = new int[before.Length];
-        for (int i = 1, k = 0; i < before.Length; i++)
-        {
-            while (k > 0 && before[k] != before[i]) k = fail[k - 1];
-            if (before[k] == before[i]) k++;
-            fail[i] = k;
-        }
-        int n = 0;
-        foreach (var x in current)
-        {
-            while (n > 0 && (n == before.Length || before[n] != x)) n = fail[n - 1];
-            if (before[n] == x) n++;
-        }
-        if (n == 0 && before.All(x => x.StartsWith('I')) && current.All(x => x.StartsWith('I')))
-        {
-            // A recycled window may lose either edge. Accept only an ordered interior
-            // run with at least two distinct anchors, and flag its coverage.
-            var positions = new Dictionary<string, int>();
-            for (int j = 0; j < before.Length; j++) if (!positions.TryAdd(before[j], j)) return new(0, 0, true, true);
-            int first = Array.FindIndex(current, positions.ContainsKey);
-            if (first >= 0 && current.Length - first >= 2)
-            {
-                int pos = positions[current[first]];
-                if (current.Length - first <= before.Length - pos && current.AsSpan(first).SequenceEqual(before.AsSpan(pos, current.Length - first)))
-                    return new(current.Length - first, first, false, true);
-            }
-        }
-        return new(n, current.Length - n, n == 0, n == 0 || current.Any(x => x.StartsWith('F')));
+        // Interior matches can hide a gap. Require the verified oldest edge.
+        int at = Array.IndexOf(current, before[0]);
+        if (at < 0) return new(0, 0, true, true);
+        int shared = Math.Min(current.Length - at, before.Length);
+        if (shared < Math.Min(2, before.Length) ||
+            !current.AsSpan(at, shared).SequenceEqual(before.AsSpan(0, shared)) ||
+            current.Take(at).Intersect(before).Any())
+            return new(0, 0, true, true);
+        return new(shared, at, false, current.Any(x => x.StartsWith('F')));
     }
 }
 public interface IConversationAdapter

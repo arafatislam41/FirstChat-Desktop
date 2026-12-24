@@ -71,7 +71,7 @@ public sealed partial class Shell
     }
     void About()
     {
-        Section("FirstChat Desktop", "ফার্স্টচ্যাট ডেস্কটপ", T("v1.0.0-beta.1   ·   Windows x64   ·   MIT", 16, Accent, true),
+        Section("FirstChat Desktop", "ফার্স্টচ্যাট ডেস্কটপ", T("v1.0.0-beta.2   ·   Windows x64   ·   MIT", 16, Accent, true),
         Note("Md. Arafat Islam   /   arafatislam41"), Note(L("Independent application. Not affiliated with Meta. Use only with permission. The earliest available record may not be the first ever sent.", "এটি Meta-এর পণ্য নয়। অনুমোদিত চ্যাট ব্যবহার করুন। প্রাপ্ত প্রথম বার্তাটি প্রকৃত প্রথম বার্তা নাও হতে পারে।")),
         B(L("Open data folder", "ডেটা ফোল্ডার"), () => External(Paths.Root)));
     }

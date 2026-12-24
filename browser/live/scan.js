@@ -17,6 +17,26 @@ function messageContainer(label, log) {
   }
   return label;
 }
+// Use player and event metadata. Ordinary text mentioning a call is still a message.
+function mediaKind(node, labelled) {
+  const declared = (node.getAttribute('data-message-type') || labelled.getAttribute('data-message-type') || '')
+    .trim().toLowerCase().replace(/[_ ]/g, '-');
+  if (/unsent|deleted|reaction/.test(declared)) return declared;
+  const own = selector => [...node.querySelectorAll(selector)].filter(n =>
+    !n.closest('blockquote,[data-quoted-message],[aria-hidden=true]'));
+  const call = node.getAttribute('data-call-type') || own('[data-call-type]')[0]?.getAttribute('data-call-type');
+  const card = own('[aria-label]').map(n => n.getAttribute('aria-label')).find(x =>
+    /^(?:(?:missed|incoming|outgoing) )?(?:audio|video|voice) call(?: ended)?$|^(?:মিসড |ইনকামিং )?(?:অডিও|ভিডিও|ভয়েস|ভয়েস) কল$/iu.test(x));
+  const event = call || (declared.includes('call') ? declared : '') || card ||
+    (node.hasAttribute('data-call-duration') ? 'call' : '');
+  if (event) return /missed|মিসড/i.test(event) ? 'missed-call' :
+    /video|ভিডিও/i.test(event) ? 'video-call' : 'audio-call';
+  if (/^(voice|voice-?message|voice-?note|audio-?message|ptt)$/.test(declared) ||
+      own('[data-voice-message], [aria-label]').some(n => n.hasAttribute('data-voice-message') ||
+        /^(?:(?:play|pause|resume) )?(?:voice (?:message|note)|audio message)|^(?:ভয়েস|ভয়েস|অডিও) (?:মেসেজ|বার্তা)/iu.test(n.getAttribute('aria-label'))) ||
+      (own('audio').length && !own('a[download]').length && declared !== 'file')) return 'voice';
+  return declared;
+}
 export function readBatch(log) {
   const rows = [...log.querySelectorAll(selector)].filter(
     (n) =>
@@ -60,14 +80,14 @@ export function readBatch(log) {
             x,
           ),
       );
-      const type = reel
+      const type = mediaKind(node, labelled) || (reel
         ? 'reel'
-        : node.getAttribute('data-message-type') ||
+        :
           (link
             ? 'link'
             : node.querySelector('video')
               ? 'video'
-              : node.querySelector('audio')
+              : [...node.querySelectorAll('audio')].some(n=>!n.closest('blockquote,[data-quoted-message]'))
                 ? 'audio'
                 : node.querySelector('img[alt="Sticker"]')
                   ? 'sticker'
@@ -75,7 +95,7 @@ export function readBatch(log) {
                         'img[alt="Photo" i],img[alt="ছবি"],img[alt^="May be an image" i],a[href*="/photo"] img',
                       )
                     ? 'photo'
-                    : 'text');
+                    : 'text'));
       return {
         id: node.getAttribute('data-message-id') || undefined,
         sender:
@@ -91,6 +111,7 @@ export function readBatch(log) {
           reel: { reel: true },
           photo: { photos: [{}] },
           video: { videos: [{}] },
+          voice: { audio_files: [{}] },
           audio: { audio_files: [{}] },
           sticker: { sticker: {} },
         }[type],

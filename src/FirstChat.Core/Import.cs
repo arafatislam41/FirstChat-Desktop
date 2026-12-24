@@ -40,7 +40,7 @@ public static class Importer
             _ when obj["share"] != null || Regex.IsMatch(text, @"^https?://\S+$") => "link",
             _ when Has("photos") => "photo",
             _ when Has("videos") => "video",
-            _ when Has("audio_files") => "voice",
+            _ when Has("audio_files") || Has("audioFiles") || kind is "voice_note" or "voice_message" or "audio_message" or "voice-message" or "ptt" => "voice",
             _ when Has("gifs") => "gif",
             _ when Has("files") => "file",
             _ when obj["sticker"] != null => "sticker",

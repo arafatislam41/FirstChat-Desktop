@@ -94,7 +94,7 @@ public class CoreTests : IDisposable
         Assert.True(MessageIdentityEngine.Align(a, a).Uncertain);
     }
     [Fact] public void Batches() { Assert.Equal(2, MessageIdentityEngine.Align(["Ic", "Id", "Ie"], ["Ia", "Ib", "Ic", "Id"]).Take); }
-    [Fact] public void InteriorOverlap() { var m = MessageIdentityEngine.Align(["I1", "I2", "I3", "I4"], ["I0", "I2", "I3"]); Assert.False(m.Gap); Assert.True(m.Uncertain); Assert.Equal(1, m.Take); }
+    [Fact] public void InteriorOverlap() { var m = MessageIdentityEngine.Align(["I1", "I2", "I3", "I4"], ["I0", "I2", "I3"]); Assert.True(m.Gap); Assert.True(m.Uncertain); Assert.Equal(0, m.Take); }
     [Fact] public void ReversedAnchorFails() { Assert.True(MessageIdentityEngine.Align(["I1", "I2", "I3"], ["I0", "I3", "I2"]).Gap); }
     [Fact] public void Gap() { Assert.True(MessageIdentityEngine.Align(["Ia"], ["Ib"]).Gap); }
     [Fact]
@@ -175,6 +175,176 @@ public class CoreTests : IDisposable
         var start = store.Commit(Checkpoint.New(T) with { State = "COMPLETED", Latest = keys }, rows, keys);
         var cp = await new Counter(new Fake(F(2, 6, true)), store, Fast(), _ => { }).Run(start, false, default, true);
         Assert.Equal(8, cp.Total); Assert.Equal(4, cp.Mine);
+    }
+    [Fact]
+    public async Task ArrivalDuringStartupAndDuringCall()
+    {
+        using var store = new Store(Db);
+        var end = F(4, 4, true);
+        var top = F(0, 11, false, true, true);
+        var cp = await new Counter(new Fake(end, F(4, 5, true), F(4, 6, true),
+            top with { Busy = true }, top), store, Fast(), _ => { }).Run(Checkpoint.New(T), false, default);
+        Assert.Equal("COMPLETED", cp.State);
+        Assert.Equal(8, cp.Total);
+        Assert.Equal(M(7).Key, cp.Latest[^1]);
+        Assert.False(store.Has(cp.Id, M(8).Key));
+        var updated = await new Counter(new Fake(F(3, 8, true)), store, Fast(), _ => { }).Run(cp, false, default, true);
+        Assert.Equal(11, updated.Total);
+        Assert.Equal("COMPLETED", updated.State);
+    }
+    [Fact]
+    public async Task ReacquireAfterJumpWithNewArrivals()
+    {
+        using var store = new Store(Db);
+        var end = F(6, 5, true);
+        var bad = F(20, 5, true);
+        var latest = F(7, 7, true);
+        var top = F(0, 6, false, true, true);
+        var fake = new Fake(end, end, end, F(3, 6), bad, bad, bad, bad,
+            latest, latest, latest, F(3, 7), top);
+        var frozen = new List<long>();
+        var cp = await new Counter(fake, store, Fast(), p =>
+        {
+            if (p.Session.State == "RECOVERING") frozen.Add(p.Session.Total);
+        }).Run(Checkpoint.New(T), false, default);
+        Assert.NotEmpty(frozen);
+        Assert.All(frozen, x => Assert.Equal(8, x));
+        Assert.Equal("COMPLETED", cp.State);
+        Assert.Equal(11, cp.Total);
+        Assert.Equal(M(10).Key, cp.Latest[^1]);
+        Assert.False(store.Has(cp.Id, M(11).Key));
+        Assert.False(store.Has(cp.Id, M(20).Key));
+    }
+    [Fact]
+    public async Task ReopenAfterInterruptionAndRejectStaleWriter()
+    {
+        var end = F(6, 5, true);
+        Checkpoint saved;
+        using (var db = new Store(Db))
+        using (var cancel = new CancellationTokenSource())
+        {
+            saved = await new Counter(new Fake(end, end, end, F(3, 6)), db, Fast(), p =>
+            {
+                if (p.Session.Total == 8) cancel.Cancel();
+            }).Run(Checkpoint.New(T), false, cancel.Token);
+        }
+        using var store = new Store(Db);
+        var current = store.Read(saved.Id)!;
+        Assert.Equal("CANCELLED", current.State);
+        Assert.Equal(M(3).Key, current.Previous[0]);
+        var newer = F(6, 8, true);
+        var cp = await new Counter(new Fake(newer, newer, newer, F(3, 6), F(0, 6, false, true, true)),
+            store, Fast(), _ => { }).Run(current, false, default);
+        Assert.Equal(11, cp.Total);
+        Assert.Equal("COMPLETED", cp.State);
+        Assert.Throws<InvalidOperationException>(() => store.Save(saved));
+        Assert.Equal(11, store.Read(cp.Id)!.Total);
+        Assert.False(store.Has(cp.Id, M(11).Key));
+    }
+    [Fact]
+    public async Task UncertainRowsNeverIncreaseCount()
+    {
+        using var store = new Store(Db);
+        var end = F(4, 4, true);
+        var bad = F(0, 8, false, true, true) with { Rows = [M(0) with { Id = null }, M(4), M(5)] };
+        var cp = await new Counter(new Fake(end, end, end, bad), store, Fast(), _ => { }).Run(Checkpoint.New(T), false, default);
+        Assert.Equal("STALLED", cp.State);
+        Assert.Equal(4, cp.Total);
+        Assert.Equal(M(4).Key, cp.Previous[0]);
+    }
+    [Fact]
+    public async Task VoicesCountOnceAndCallsRemainEvents()
+    {
+        using var store = new Store(Db);
+        var v = M(0) with { Kind = "voice" };
+        var frame = F(0, 4, true, true, true) with { Rows = [v, v, M(1) with { Kind = "voice" },
+            M(2) with { Kind = "video-call" }, M(3) with { Kind = "missed-call" }, M(4),
+            M(5) with { Id = null, Kind = "audio-call" }] };
+        var cp = await new Counter(new Fake(frame), store, Fast(), _ => { }).Run(Checkpoint.New(T), false, default);
+        var a = Analytics.Compute(store, cp, false);
+        Assert.Equal(3, cp.Total);
+        Assert.Equal(2, cp.Mine);
+        Assert.Equal(2, a.Types["voice"]);
+        Assert.Equal(2, a.Events.Values.Sum());
+        Assert.True(cp.Balanced);
+    }
+    [Theory]
+    [InlineData("voice_note")]
+    [InlineData("audio_message")]
+    public void VoiceExport(string type)
+    {
+        Assert.Equal("voice", Importer.Parse(new JObject { ["type"] = type }, "").Kind);
+    }
+    [Fact]
+    public async Task RepeatedJumpsAndCallsAcrossLongHistory()
+    {
+        using var store = new Store(Db);
+        var end = F(990, 10, true);
+        List<Frame> frames = [end, end, end];
+        for (int first = 985; first >= 0; first -= 5)
+        {
+            if (first % 200 == 0)
+            {
+                var popup = F(2000, 8, true) with { CallActive = true };
+                frames.Add(popup);
+                frames.AddRange(Enumerable.Repeat(F(2000, 8, true), 4));
+                frames.AddRange(Enumerable.Repeat(F(995, 15, true), 3));
+                for (int seek = 990; seek > first; seek -= 5) frames.Add(F(seek, 10));
+            }
+            frames.Add(F(first, 10, false, first == 0, first == 0));
+        }
+        var cp = await new Counter(new Fake(frames.ToArray()), store, Fast(), _ => { }).Run(Checkpoint.New(T), false, default);
+        Assert.Equal(1000, cp.Total);
+        Assert.Equal(500, cp.Mine);
+        Assert.Equal(0, cp.Duplicates);
+        Assert.Equal("COMPLETED", cp.State);
+        Assert.Equal(M(999).Key, cp.Latest[^1]);
+    }
+    [Fact]
+    public async Task LongCallFreezesWithoutScrollingOrTimingOut()
+    {
+        using var store = new Store(Db);
+        var end = F(3, 5, true);
+        var overlay = F(50, 10, true) with { Busy = true, CallActive = true };
+        var fake = new Fake([end, end, end, .. Enumerable.Repeat(overlay, 90), F(0, 10, false, true, true)]);
+        var waiting = new List<long>();
+        var cp = await new Counter(fake, store, Fast(), p =>
+        {
+            if (p.Session.State == "RECOVERING") waiting.Add(p.Session.Total);
+        }).Run(Checkpoint.New(T), false, default);
+        Assert.Equal(90, waiting.Count);
+        Assert.All(waiting, n => Assert.Equal(5, n));
+        Assert.Equal(0, fake.Moves);
+        Assert.Equal(8, cp.Total);
+        Assert.Equal("COMPLETED", cp.State);
+    }
+    [Fact]
+    public async Task UpdateAcrossWindowsOnlyAddsNewRows()
+    {
+        using var store = new Store(Db);
+        var rows = Rows(0, 5);
+        var keys = rows.Select(x => x.Key).ToArray();
+        var prior = store.Commit(Checkpoint.New(T) with { State = "COMPLETED", Latest = keys }, rows, keys);
+        var end = F(7, 6, true);
+        var fake = new Fake(end, end, end, F(4, 6), F(1, 6));
+        var cp = await new Counter(fake, store, Fast(), _ => { }).Run(prior, false, default, true);
+        Assert.Equal("COMPLETED", cp.State);
+        Assert.Equal(13, cp.Total);
+        Assert.Equal(0, cp.Duplicates);
+    }
+    [Fact]
+    public async Task RefuseResumeWithChangedAnchorSequence()
+    {
+        using var store = new Store(Db);
+        var rows = Rows(4, 4);
+        var keys = rows.Select(x => x.Key).ToArray();
+        var saved = store.Commit(Checkpoint.New(T) with { Latest = keys }, rows, keys);
+        var mismatch = F(0, 8, true) with { Rows = [M(3), M(4), M(6), M(5), M(7)] };
+        var cp = await new Counter(new Fake(mismatch), store, Fast(), _ => { }).Run(saved, false, default);
+        Assert.Equal("STALLED", cp.State);
+        Assert.Equal(4, cp.Total);
+        Assert.Equal(keys, store.Read(cp.Id)!.Previous);
+        Assert.False(store.Has(cp.Id, M(3).Key));
     }
     [Fact]
     public async Task CancelWhilePaused()

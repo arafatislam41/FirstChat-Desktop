@@ -30,6 +30,30 @@ public static class Acceptance
             var res = await vm.Run(new(Browser.Fixture, "Count"), host, null, "");
             Log($"Browser {res?.Total} {res?.State} {res?.Mine}");
             if (res?.Total != 100 || res.Mine != 50 || res.State != "COMPLETED") throw new Exception("count");
+            await host.View.ExecuteScriptAsync("""
+                (() => {
+                  const r = document.querySelectorAll('[data-message-id]');
+                  r[0].innerHTML = '<audio></audio><button aria-label="Play voice message"></button>';
+                  r[1].innerHTML = '<button aria-label="ভয়েস মেসেজ চালান"></button>';
+                  r[2].dataset.messageType = "voice_note";
+                  r[3].dataset.messageType = "missed_call";
+                  r[4].innerHTML = '<div aria-label="Video call"></div>';
+                  r[5].textContent = "Missed call";
+                  r[6].innerHTML = '<blockquote><audio></audio></blockquote>Reply';
+                  const popup = document.createElement("div");
+                  popup.setAttribute("role","dialog");
+                  popup.setAttribute("aria-label","Incoming call");
+                  popup.innerText = "Incoming call";
+                  document.body.append(popup);
+                })()
+                """);
+            if (await host.ObserveAsync(Browser.Fixture, default) is not { Busy: true, CallActive: true }) throw new Exception("call overlay");
+            await host.View.ExecuteScriptAsync("document.querySelector('[role=dialog]').remove()");
+            var media = await host.ObserveAsync(Browser.Fixture, default);
+            if (media.Busy || media.Rows.Count(x => x.Kind == "voice") != 3 ||
+                media.Rows.Count(x => x.Event) != 2 || media.Rows[5].Kind != "text")
+                throw new Exception("voice and call separation");
+            Log("PASS voice players, call overlay, call cards, quoted audio and ordinary text");
             using var reader = new StreamReader(typeof(Shell).Assembly.GetManifestResourceStream("search-fixture.html")!);
             await host.FixturePage(await reader.ReadToEndAsync());
             var work = vm.Run(new(Browser.Fixture, "custom", Words: "Hello"), host, null, "");

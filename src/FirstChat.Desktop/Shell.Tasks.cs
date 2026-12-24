@@ -150,11 +150,11 @@ public sealed partial class Shell
     }
     void Counting()
     {
-        Section("Count accessible messages", "প্রাপ্ত বার্তা গণনা", Note(L("Full recount starts at the newest available position and checks each overlapping batch. Live count reads only loaded records.", "পূর্ণ গণনা সাম্প্রতিক বার্তা থেকে পুরোনো দিকে যায়। লাইভ গণনায় শুধু লোড করা বার্তা ধরা হয়।")),
+        Section("Count accessible messages", "প্রাপ্ত বার্তা গণনা", Note(L("Full recount fixes the newest message at the start. Voice notes count once. Calls are events. After completion use Update new messages for later arrivals. Live count reads only loaded records.", "গণনা শুরুর পর আসা বার্তা শেষে ‘নতুন বার্তা গণনা’ দিয়ে যোগ করুন। ভয়েস নোট একবার গোনা হয়। কল বার্তা নয়। লাইভ গণনায় শুধু লোড করা বার্তা ধরা হয়।")),
         Row(B(L("Start full recount", "পূর্ণ গণনা শুরু"), () => Begin("Count"), true), B(L("Live count", "লাইভ গণনা"), () => Begin("Live")), B(L("Add to queue", "তালিকায় যোগ"), () => Begin("Count", enqueue: true)), B(L("Choose chat", "চ্যাট বাছুন"), () => OpenBrowser())));
         var prior = vm.History.FirstOrDefault(x => x.Thread == vm.Selected && x.Mode == "Count" && x.State == "COMPLETED");
         var update = B(L("Update new messages", "নতুন বার্তা গণনা"), () => Begin("Update", id: prior!.Id)); update.IsEnabled = prior != null;
-        Section("Continue safely", "সংরক্ষিত কাজ", Note(L("Updates require a verified boundary. Use full recount to check older edits and deletions.", "নতুন বার্তা যোগ করতে যাচাইকৃত সীমা লাগবে। পুরোনো পরিবর্তন দেখতে পূর্ণ গণনা করুন।")), Row(B(L("Continue incomplete scan", "অসমাপ্ত গণনা চালান"), ResumeLast), update));
+        Section("Continue safely", "সংরক্ষিত কাজ", Note(L("Resume verifies the last saved messages before adding anything. If IDs cannot be verified, counting stops. Recount to check older edits.", "শেষ সংরক্ষিত বার্তাগুলোর আইডি না মেলা পর্যন্ত গণনা বাড়বে না। মিল না পেলে কাজ থামবে। পুরোনো পরিবর্তন দেখতে পূর্ণ গণনা করুন।")), Row(B(L("Continue incomplete scan", "অসমাপ্ত গণনা চালান"), ResumeLast), update));
         var self = new TextBox { MaxLength = 180 };
         Section("Optional local analysis", "ঐচ্ছিক স্থানীয় বিশ্লেষণ", Note(L("One conversation per import. Enter your sender name as it appears in the export, or leave blank. Use readable JSON or a ZIP containing message_1.json, etc.", "একটি চ্যাটের JSON, ফোল্ডার বা ZIP নিন। নিজের পাঠানো বার্তা শনাক্ত করতে এক্সপোর্টের নামটি লিখুন।")), self, Row(B("JSON / ZIP", () =>
         {

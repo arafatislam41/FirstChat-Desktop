@@ -24,7 +24,7 @@ var FC = (() => {
   });
 
   // browser/shared/config.js
-  var packageMetadata = { version: "1.0.0-beta.1" };
+  var packageMetadata = { version: "1.0.0-beta.2" };
   var APP = Object.freeze({
     name: "FirstChat",
     version: packageMetadata.version,
@@ -1048,8 +1048,8 @@ var FC = (() => {
   var safeText = (element) => normalizeText(element?.innerText || element?.textContent || "");
   var rectangle = (element) => element.getBoundingClientRect();
   var MessengerAdapter = class {
-    constructor(document = globalThis.document, window = globalThis.window) {
-      this.document = document;
+    constructor(document2 = globalThis.document, window = globalThis.window) {
+      this.document = document2;
       this.window = window;
       this.lastLoadStatus = "STALLED";
     }
@@ -2211,6 +2211,17 @@ var FC = (() => {
     }
     return label;
   }
+  function mediaKind(node, labelled) {
+    const declared = (node.getAttribute("data-message-type") || labelled.getAttribute("data-message-type") || "").trim().toLowerCase().replace(/[_ ]/g, "-");
+    if (/unsent|deleted|reaction/.test(declared)) return declared;
+    const own = (selector2) => [...node.querySelectorAll(selector2)].filter((n) => !n.closest("blockquote,[data-quoted-message],[aria-hidden=true]"));
+    const call = node.getAttribute("data-call-type") || own("[data-call-type]")[0]?.getAttribute("data-call-type");
+    const card = own("[aria-label]").map((n) => n.getAttribute("aria-label")).find((x) => /^(?:(?:missed|incoming|outgoing) )?(?:audio|video|voice) call(?: ended)?$|^(?:মিসড |ইনকামিং )?(?:অডিও|ভিডিও|ভয়েস|ভয়েস) কল$/iu.test(x));
+    const event = call || (declared.includes("call") ? declared : "") || card || (node.hasAttribute("data-call-duration") ? "call" : "");
+    if (event) return /missed|মিসড/i.test(event) ? "missed-call" : /video|ভিডিও/i.test(event) ? "video-call" : "audio-call";
+    if (/^(voice|voice-?message|voice-?note|audio-?message|ptt)$/.test(declared) || own("[data-voice-message], [aria-label]").some((n) => n.hasAttribute("data-voice-message") || /^(?:(?:play|pause|resume) )?(?:voice (?:message|note)|audio message)|^(?:ভয়েস|ভয়েস|অডিও) (?:মেসেজ|বার্তা)/iu.test(n.getAttribute("aria-label"))) || own("audio").length && !own("a[download]").length && declared !== "file") return "voice";
+    return declared;
+  }
   function readBatch(log) {
     const rows = [...log.querySelectorAll(selector)].filter(
       (n) => !n.parentElement?.closest(selector) && !n.closest("blockquote,[data-quoted-message],[aria-hidden=true],[role=separator],[role=progressbar]") && n.getClientRects().length
@@ -2239,7 +2250,7 @@ var FC = (() => {
           x
         )
       );
-      const type = reel ? "reel" : node.getAttribute("data-message-type") || (link ? "link" : node.querySelector("video") ? "video" : node.querySelector("audio") ? "audio" : node.querySelector('img[alt="Sticker"]') ? "sticker" : node.querySelector(
+      const type = mediaKind(node, labelled) || (reel ? "reel" : link ? "link" : node.querySelector("video") ? "video" : [...node.querySelectorAll("audio")].some((n) => !n.closest("blockquote,[data-quoted-message]")) ? "audio" : node.querySelector('img[alt="Sticker"]') ? "sticker" : node.querySelector(
         'img[alt="Photo" i],img[alt="\u099B\u09AC\u09BF"],img[alt^="May be an image" i],a[href*="/photo"] img'
       ) ? "photo" : "text");
       return {
@@ -2254,6 +2265,7 @@ var FC = (() => {
           reel: { reel: true },
           photo: { photos: [{}] },
           video: { videos: [{}] },
+          voice: { audio_files: [{}] },
           audio: { audio_files: [{}] },
           sticker: { sticker: {} }
         }[type],
@@ -2309,10 +2321,11 @@ var FC = (() => {
       return true;
     }
     const sample = a.sampleHistory(box);
+    const callOverlay = [...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].some((dialog) => dialog.getClientRects().length && !dialog.contains(log) && (dialog.querySelector("[data-call-type]") || [dialog, ...dialog.querySelectorAll("[aria-label]")].some((n) => /incoming call|answer call|decline call|end call|incoming (audio|video) call|কল ধরুন|কল শেষ|ইনকামিং কল/i.test(n.getAttribute("aria-label") || ""))));
     const rows = readBatch(log).map((x) => {
       const c = classifyMessageRecord(x);
       const explicit = ["photo", "video", "audio", "voice", "sticker", "gif", "file", "link", "post", "reel", "reply", "forwarded", "edited", "attachment", "audio-call", "video-call", "missed-call", "reaction", "system", "unsent", "deleted"];
-      const kind = explicit.includes(x.type) ? x.type : x.hint ?? (c.countable ? c.kind === "text" && /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content) ? "emoji" : c.kind : c.eventKind);
+      const kind = !c.countable && c.eventKind !== "system" ? c.eventKind : explicit.includes(x.type) ? x.type : x.hint ?? (c.countable ? c.kind === "text" && /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content) ? "emoji" : c.kind : c.eventKind);
       return { id: x.id, sender: x.sender, mine: x.sender === "You", time: x.timestamp ? String(x.timestamp) : null, kind, text: x.id ? null : x.content, media: x.media ?? x.type };
     });
     return {
@@ -2323,7 +2336,8 @@ var FC = (() => {
       evidence: !!(sample.atBoundary && sample.noLoading && !sample.restricted && sample.earliestTimestamp && (sample.profileHeader || sample.introduction)),
       position: box.scrollTop,
       height: box.scrollHeight,
-      busy: !sample.noLoading || log.matches("[aria-busy=true]"),
+      callActive: callOverlay,
+      busy: callOverlay || !sample.noLoading || log.matches("[aria-busy=true]"),
       reverse
     };
   }

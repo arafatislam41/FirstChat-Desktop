@@ -146,7 +146,9 @@ public sealed partial class Shell : Window
                 if (s.State != "COMPLETED" && s.Mode != "Live") buttons.Children.Add(B(L("Resume", "চালু"), () => ResumeFrom(s)));
             }
             if (max > 3) buttons.Children.Add(B(L("Remove", "সরান"), () => { if (vm.Running || !Confirm("Remove this local result and checkpoint?")) return; using var db = vm.Open(); db.Forget(s.Id); vm.Refresh(); vm.Viewing = null; vm.Last = null; Go(6); }));
-            Add(Box(Stack(T($"{Label(s.Thread)}    /    {s.Mode}    ·    {s.Total:N0}", 15, null, true), T($"{When(s)}     {s.State}", 12, Muted), buttons), null, 13));
+            string checkpoint = s.Previous.Length == 0 ? "" :
+                L("  ·  Oldest dated message ", "  ·  সবচেয়ে পুরোনো তারিখযুক্ত বার্তা ") + Date(s.Oldest);
+            Add(Box(Stack(T($"{Label(s.Thread)}    /    {s.Mode}    ·    {s.Total:N0}", 15, null, true), T($"{When(s)}     {s.State}{checkpoint}", 12, Muted), buttons), null, 13));
         }
     }
     bool Confirm(string s) => MessageBox.Show(this, s, Title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;

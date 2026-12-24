@@ -40,13 +40,17 @@ export function run(q){
    return true
  }
  const sample=a.sampleHistory(box)
+ const callOverlay=[...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].some(dialog=>
+    dialog.getClientRects().length && !dialog.contains(log) &&
+    (dialog.querySelector('[data-call-type]') || [dialog,...dialog.querySelectorAll('[aria-label]')].some(n=>
+      /incoming call|answer call|decline call|end call|incoming (audio|video) call|কল ধরুন|কল শেষ|ইনকামিং কল/i.test(n.getAttribute('aria-label')||''))))
  const rows=readBatch(log).map(x=>{
     const c=classifyMessageRecord(x)
     const explicit=['photo','video','audio','voice','sticker','gif','file','link','post','reel','reply','forwarded','edited','attachment','audio-call','video-call','missed-call','reaction','system','unsent','deleted']
-    const kind=explicit.includes(x.type)?x.type:x.hint??(c.countable?c.kind==='text'&&/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content)?'emoji':c.kind:c.eventKind)
+    const kind=!c.countable && c.eventKind!=='system'?c.eventKind:explicit.includes(x.type)?x.type:x.hint??(c.countable?c.kind==='text'&&/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content)?'emoji':c.kind:c.eventKind)
     return {id:x.id,sender:x.sender,mine:x.sender==='You',time:x.timestamp?String(x.timestamp):null,kind,text:x.id?null:x.content,media:x.media??x.type}
  })
  return {route:here,rows,bottom:Math.abs(box.scrollTop-end)<3,top:Math.abs(box.scrollTop-top)<3,
  evidence:!!(sample.atBoundary&&sample.noLoading&&!sample.restricted&&sample.earliestTimestamp&&(sample.profileHeader||sample.introduction)),
- position:box.scrollTop,height:box.scrollHeight,busy:!sample.noLoading||log.matches('[aria-busy=true]'),reverse}
+ position:box.scrollTop,height:box.scrollHeight,callActive:callOverlay,busy:callOverlay||!sample.noLoading||log.matches('[aria-busy=true]'),reverse}
 }

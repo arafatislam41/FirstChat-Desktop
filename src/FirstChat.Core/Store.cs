@@ -50,18 +50,34 @@ public sealed class Store : IDisposable
         using var c = Cmd("SELECT data FROM sessions ORDER BY updated DESC,rowid DESC LIMIT 200"); using var r = c.ExecuteReader();
         List<Checkpoint> rows = []; while (r.Read()) rows.Add(JsonSerializer.Deserialize<Checkpoint>(Vault.Open((byte[])r[0]))!); return rows;
     }
+    static void CheckProgress(Checkpoint? prior, Checkpoint next)
+    {
+        if (prior != null && (prior.Thread != next.Thread || prior.Total != next.Total ||
+            !prior.Previous.SequenceEqual(next.Previous) || !prior.Latest.SequenceEqual(next.Latest)))
+            throw new InvalidOperationException("Stale checkpoint");
+    }
     public Checkpoint Save(Checkpoint a)
+    {
+        using var tx = db.BeginTransaction();
+        active = tx;
+        CheckProgress(Read(a.Id), a);
+        var saved = Write(a);
+        tx.Commit();
+        return saved;
+    }
+    Checkpoint Write(Checkpoint a)
     {
         a = a with { Updated = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
         Exec("INSERT INTO sessions VALUES($p0,$p1,$p2,$p3,$p4) ON CONFLICT(id) DO UPDATE SET state=excluded.state,updated=excluded.updated,data=excluded.data", a.Id, Token.Hash(a.Thread), a.Updated, a.State, Vault.Seal(JsonSerializer.Serialize(a)));
         return a;
     }
-    public Checkpoint Commit(Checkpoint a, IReadOnlyList<Item> batch, string[] boundary, bool names = false, CancellationToken ct = default)
+    public Checkpoint Commit(Checkpoint a, IReadOnlyList<Item> batch, string[] boundary, bool names = false, CancellationToken ct = default, string[]? latest = null)
     {
         using var tx = db.BeginTransaction();
         active = tx; var prior = Read(a.Id);
-        if (prior != null && (prior.Thread != a.Thread || prior.Total != a.Total || !prior.Previous.SequenceEqual(a.Previous))) throw new InvalidOperationException("Stale checkpoint");
-        if (prior == null) Save(a);
+        CheckProgress(prior, a);
+        if (latest != null) a = a with { Latest = latest };
+        if (prior == null) Write(a);
         using var insert = Cmd("INSERT OR IGNORE INTO records VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7)", a.Id, "", 0, "", 0L, "", 0, 0);
         insert.Transaction = tx; insert.Prepare();
         long mine = a.Mine, other = a.Other, unknown = a.Unknown, duplicates = a.Duplicates; bool uncertain = a.Ambiguous;
@@ -84,10 +100,14 @@ public sealed class Store : IDisposable
             if (row.Time is long ts) { oldest = Math.Min(oldest ?? ts, ts); newest = Math.Max(newest ?? ts, ts); }
             switch (row.Role) { case 1: mine++; break; case 2: other++; break; default: unknown++; break; }
         }
-        var next = Save(a with { Total = mine + other + unknown, Oldest = oldest, Newest = newest, LastProgress = mine + other + unknown > a.Total ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : a.LastProgress, Mine = mine, Other = other, Unknown = unknown, Duplicates = duplicates, Previous = boundary, Ambiguous = uncertain });
+        var next = Write(a with { Total = mine + other + unknown, Oldest = oldest, Newest = newest, LastProgress = mine + other + unknown > a.Total ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : a.LastProgress, Mine = mine, Other = other, Unknown = unknown, Duplicates = duplicates, Previous = boundary, Ambiguous = uncertain });
         ct.ThrowIfCancellationRequested(); tx.Commit(); return next;
     }
-    public bool Has(string id, string key) => Cmd("SELECT 1 FROM records WHERE session=$p0 AND mid=$p1", id, key).ExecuteScalar() != null;
+    public bool Has(string id, string key)
+    {
+        using var c = Cmd("SELECT 1 FROM records WHERE session=$p0 AND mid=$p1", id, key);
+        return c.ExecuteScalar() != null;
+    }
     public IEnumerable<(int Role, string Who, long? Time, string Kind, int Seconds, bool Event)> Records(string id)
     {
         using var c = Cmd("SELECT role,who,stamp,kind,seconds,event FROM records WHERE session=$p0 ORDER BY stamp", id);

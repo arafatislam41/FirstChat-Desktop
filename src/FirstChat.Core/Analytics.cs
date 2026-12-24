@@ -4,7 +4,7 @@ namespace FirstChat;
 public sealed class Analytics
 {
     public required Checkpoint Summary { get; init; }
-    public string Version => "1.0.0-beta.1";
+    public string Version => "1.0.0-beta.2";
     public DateTime GeneratedUtc { get; } = DateTime.UtcNow;
     public string Coverage => Summary.Mode == "Import" ? "Selected export only. Missing or unidentifiable records may affect totals." : Summary.State == "COMPLETED" ? "Accessible history only. Deleted, unsynced and older edited records may differ." : "Partial • history not fully verified";
     public SortedDictionary<string, long> People { get; } = new();
