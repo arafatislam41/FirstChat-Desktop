@@ -9,7 +9,7 @@ public static class Vault
     public static byte[] Seal(string s) => ProtectedData.Protect(Encoding.UTF8.GetBytes(s), null, DataProtectionScope.CurrentUser);
     public static string Open(byte[] s) => Encoding.UTF8.GetString(ProtectedData.Unprotect(s, null, DataProtectionScope.CurrentUser));
 }
-public sealed class Store : IDisposable
+public sealed partial class Store : IDisposable
 {
     readonly SqliteConnection db;
     public bool LogText { get; set; }
@@ -60,7 +60,7 @@ public sealed class Store : IDisposable
     }
     static void CheckProgress(Checkpoint? prior, Checkpoint next)
     {
-        if (prior != null && (prior.Thread != next.Thread || prior.Total != next.Total ||
+        if (prior == null && next.Revision != 0 || prior != null && (prior.Revision != next.Revision || prior.Thread != next.Thread || prior.Total != next.Total ||
             !prior.Previous.SequenceEqual(next.Previous) || !prior.Latest.SequenceEqual(next.Latest)))
             throw new InvalidOperationException("Stale checkpoint");
     }
@@ -75,7 +75,7 @@ public sealed class Store : IDisposable
     }
     Checkpoint Write(Checkpoint a)
     {
-        a = a with { Updated = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
+        a = a with { Revision = a.Revision + 1, Updated = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
         Exec("INSERT INTO sessions VALUES($p0,$p1,$p2,$p3,$p4) ON CONFLICT(id) DO UPDATE SET state=excluded.state,updated=excluded.updated,data=excluded.data", a.Id, Token.Hash(a.Thread), a.Updated, a.State, Vault.Seal(JsonSerializer.Serialize(a)));
         return a;
     }
@@ -89,6 +89,7 @@ public sealed class Store : IDisposable
         using var log = LogText ? Cmd("INSERT INTO journal VALUES($p0,$p1,$p2)", a.Id, "", Array.Empty<byte>()) : null;
         using var insert = Cmd("INSERT INTO records VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7) ON CONFLICT(session,mid) DO NOTHING", a.Id, "", 0, "", 0L, "", 0, 0);
         insert.Transaction = tx; insert.Prepare();
+        long logged = a.Logged, photos = a.Photos;
         long voices = a.Voices, calls = a.Calls, shares = a.Shares;
         long mine = a.Mine, other = a.Other, unknown = a.Unknown, duplicates = a.Duplicates; bool uncertain = a.Ambiguous;
         long? oldest = a.Oldest, newest = a.Newest; var people = new Dictionary<string, string>();
@@ -105,23 +106,46 @@ public sealed class Store : IDisposable
             var p = insert.Parameters;
             p[1].Value = row.Stable ? row.Key : Guid.NewGuid().ToString("N"); p[2].Value = row.Role; p[3].Value = hash;
             p[4].Value = row.Time is long t ? t : DBNull.Value; p[5].Value = row.Kind; p[6].Value = row.Seconds; p[7].Value = row.Event ? 1 : 0;
-            if (insert.ExecuteNonQuery() == 0) { duplicates++; continue; }
+            if (insert.ExecuteNonQuery() == 0)
+            {
+                duplicates++;
+                if (a.Mode == "Import")
+                {
+                    using var existing = Cmd("SELECT role,kind,who FROM records WHERE session=$p0 AND mid=$p1", a.Id, row.Key);
+                    using var read = existing.ExecuteReader();
+                    if (!read.Read()) throw new InvalidDataException("Missing imported record");
+                    var kind = read.GetString(1);
+                    bool sameSender = read.GetInt32(0) == row.Role && read.GetString(2) == hash;
+                    read.Close();
+                    if (!sameSender) uncertain = true;
+                    else if (MessageIdentityEngine.Promotion(kind, row.Kind))
+                    {
+                        Exec("UPDATE records SET kind=$p2 WHERE session=$p0 AND mid=$p1",a.Id,row.Key,row.Kind);
+                        if (row.Kind == "voice") voices++;
+                        if (row.Kind == "photo") photos += Math.Max(1, row.PhotoCount);
+                        if (MessageIdentityEngine.Share(row.Kind) && !MessageIdentityEngine.Share(kind)) shares++;
+                    }
+                    else if (kind != row.Kind && !MessageIdentityEngine.Promotion(row.Kind, kind)) uncertain = true;
+                }
+                continue;
+            }
             if (row.Kind is "audio-call" or "video-call" or "missed-call") calls++;
             if (row.Event) continue;
             if (row.Kind == "voice") voices++;
-            if (row.Kind is "photo" or "link" or "reel" or "post") shares++;
+            if (MessageIdentityEngine.Share(row.Kind)) shares++;
+            if (row.Kind == "photo") photos += Math.Max(1, row.PhotoCount);
             if (log != null && !string.IsNullOrWhiteSpace(row.Text))
             {
                 log.Parameters[1].Value = p[1].Value;
                 log.Parameters[2].Value = Vault.Seal(row.Text);
-                log.ExecuteNonQuery();
+                logged += log.ExecuteNonQuery();
             }
             if (row.Time is long ts) { oldest = Math.Min(oldest ?? ts, ts); newest = Math.Max(newest ?? ts, ts); }
             switch (row.Role) { case 1: mine++; break; case 2: other++; break; default: unknown++; break; }
         }
         if (boundary.Length > 0 && a.Mode is "Count" or "Scroll" && batch.Count > 0)
             a = a with { Batches = a.Batches + 1, Anchors = (a.Anchors ?? []).Prepend(boundary.Take(6).ToArray()).Take(12).ToArray() };
-        var next = Write(a with { Voices = voices, Calls = calls, Shares = shares, Total = mine + other + unknown, Oldest = oldest, Newest = newest, LastProgress = mine + other + unknown > a.Total ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : a.LastProgress, Mine = mine, Other = other, Unknown = unknown, Duplicates = duplicates, Previous = boundary, Ambiguous = uncertain });
+        var next = Write(a with { Photos = photos, Logged = logged, Voices = voices, Calls = calls, Shares = shares, Total = mine + other + unknown, Oldest = oldest, Newest = newest, LastProgress = mine + other + unknown > a.Total ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : a.LastProgress, Mine = mine, Other = other, Unknown = unknown, Duplicates = duplicates, Previous = boundary, Ambiguous = uncertain });
         ct.ThrowIfCancellationRequested(); tx.Commit(); return next;
     }
     public string[] Messages(string session, int offset = 0)
@@ -132,7 +156,14 @@ public sealed class Store : IDisposable
         while (r.Read()) values.Add(Vault.Open((byte[])r[0]));
         return values.ToArray();
     }
-    public void DeleteMessages(string session) => Exec("DELETE FROM journal WHERE session=$p0", session);
+    public void DeleteMessages(string session)
+    {
+        using var tx = db.BeginTransaction();
+        active = tx;
+        Exec("DELETE FROM journal WHERE session=$p0", session);
+        if (Read(session) is { Logged: > 0 } saved) Write(saved with { Logged = 0 });
+        tx.Commit();
+    }
 
     public Checkpoint SeedHybrid(string source, string route)
     {
@@ -156,22 +187,39 @@ public sealed class Store : IDisposable
                 ids.Add(reader.GetString(0));
             }
         }
-        var seed = Write(saved with { Id = Guid.NewGuid().ToString("N"), Thread = route, Mode = "Hybrid", ParticipantScope = source, State = "VERIFYING", Latest = ids.Take(3).Reverse().ToArray() });
+        var seed = Write(saved with { Id = Guid.NewGuid().ToString("N"), Thread = route, Mode = "Hybrid", Logged = 0, ParticipantScope = source, State = "VERIFYING", Latest = ids.Take(3).Reverse().ToArray() });
         Exec("INSERT INTO records SELECT $p0,mid,role,who,stamp,kind,seconds,event FROM records WHERE session=$p1", seed.Id, source);
         tx.Commit();
         return seed;
     }
     // A player that finishes rendering may clarify the type of an already
     // counted message. An event or sender change cannot use this path.
-    public Checkpoint? ConfirmVoice(Checkpoint cp, Item row)
+    public Checkpoint? ConfirmVoice(Checkpoint cp, Item row) => row.Kind == "voice" ? ConfirmMedia(cp, row) : null;
+    public Checkpoint? ConfirmMedia(Checkpoint cp, Item row) => ConfirmBatch(cp, [row]);
+
+    public Checkpoint? ConfirmBatch(Checkpoint cp, IReadOnlyList<Item> changes)
     {
-        if (!row.Stable || row.Kind != "voice" || row.Role == 0) return null;
+        if (changes.Count == 0) return null;
         using var tx = db.BeginTransaction();
         active = tx;
         CheckProgress(Read(cp.Id), cp);
-        using var c = Cmd("UPDATE records SET kind='voice' WHERE session=$p0 AND mid=$p1 AND role=$p2 AND event=0 AND kind IN ('text','audio','attachment','unknown')", cp.Id, row.Key, row.Role);
-        if (c.ExecuteNonQuery() != 1) return null;
-        var updated = Write(cp with { Voices = cp.Voices + 1 });
+        foreach (var row in changes)
+        {
+            if (!row.Stable || row.Event || row.Role == 0) return null;
+            row.Validate();
+            using var prior = Cmd("SELECT kind FROM records WHERE session=$p0 AND mid=$p1 AND role=$p2 AND event=0", cp.Id, row.Key, row.Role);
+            if (prior.ExecuteScalar() is not string kind || !MessageIdentityEngine.Promotion(kind, row.Kind)) return null;
+            using var c = Cmd("UPDATE records SET kind=$p3 WHERE session=$p0 AND mid=$p1 AND role=$p2 AND event=0", cp.Id, row.Key, row.Role, row.Kind);
+            if (c.ExecuteNonQuery() != 1) return null;
+            cp = cp with
+            {
+                Corrections = cp.Corrections + 1,
+                Voices = cp.Voices + (row.Kind == "voice" ? 1 : 0),
+                Photos = cp.Photos + (row.Kind == "photo" ? Math.Max(1, row.PhotoCount) : 0),
+                Shares = cp.Shares + (MessageIdentityEngine.Share(row.Kind) ? 1 : 0) - (MessageIdentityEngine.Share(kind) ? 1 : 0)
+            };
+        }
+        var updated = Write(cp);
         tx.Commit();
         return updated;
     }
@@ -183,8 +231,19 @@ public sealed class Store : IDisposable
         if (r.GetBoolean(1) != row.Event) return "event classification";
         if (r.GetInt32(0) != row.Role || hybrid && row.Role == 0)
             return row.Role == 0 ? "sender unavailable" : r.GetInt32(0) == 0 ? "new sender evidence" : "conflicting sender";
-        if (!hybrid && row.Kind == "voice" && r.GetString(2) != "voice") return "voice classification";
+        if (!hybrid && MessageIdentityEngine.Promotion(r.GetString(2), row.Kind)) return "media classification";
         return null;
+    }
+    public bool MatchesTotals(Checkpoint cp)
+    {
+        using var c = Cmd("""
+            SELECT count(*),coalesce(sum(role=1),0),coalesce(sum(role=2),0),coalesce(sum(role=0),0),
+                   coalesce(sum(kind='voice'),0),coalesce(sum(kind IN ('photo','link','reel','post')),0)
+            FROM records WHERE session=$p0 AND event=0
+            """, cp.Id);
+        using var r = c.ExecuteReader();
+        return r.Read() && r.GetInt64(0)==cp.Total && r.GetInt64(1)==cp.Mine && r.GetInt64(2)==cp.Other &&
+            r.GetInt64(3)==cp.Unknown && r.GetInt64(4)==cp.Voices && r.GetInt64(5)==cp.Shares;
     }
     long Known(string id, string[] keys)
     {

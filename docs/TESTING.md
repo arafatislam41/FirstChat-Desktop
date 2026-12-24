@@ -1,5 +1,29 @@
 # Windows beta test record
 
+## Beta 4 · Regression tests
+
+The local .NET suite passed 106 cases. In eight synthetic interior positions Beta 3 reported 9 of 10 messages as complete when a late ID appeared only once. Beta 4 saved nine, left one pending and refused completion in all eight. After reopening and observing the complete sequence, it returned ten. Quoted photos and reels stayed replies in the WebView2 fixture. Seven actual messages produced three shared messages, two replies and two voice notes. A call remained separate.
+
+Run these from the repository root on Windows with .NET 10, WebView2 and Node installed.
+
+```powershell
+npm ci
+npm run build
+dotnet restore FirstChat.Desktop.sln --locked-mode
+dotnet build FirstChat.Desktop.sln -c Release --no-restore
+dotnet test FirstChat.Desktop.sln -c Release --no-build
+dotnet run --project tests/FirstChat.PerformanceTests -c Release --no-build -- --crash-test
+dotnet run --project tests/FirstChat.PerformanceTests -c Release --no-build -- 10000 --scenarios
+dotnet run --project tests/FirstChat.PerformanceTests -c Release --no-build -- 1100000
+dotnet run --project tests/FirstChat.Replay -c Release
+```
+
+The generated run uses seeds 0 through 9,999 with ten scenario families, simulated waits, variable senders, calls and media. There were 6,000 ordinary completions and 4,000 deliberate stops. Of those stops, 2,000 were resumed to completion. The other 2,000 involved a changed conversation or conflicting sender evidence. Each accepted full result matched the known fixture and default journals stayed empty. This is a controlled test distribution, not a prediction of live failure rates.
+
+A child process exited immediately after a pending ID was persisted. The parent reopened SQLite, checked the pending count and recovered the message. Tests also simulate SQLITE_FULL using a per-connection page limit and reject a damaged history without a partial restore. During a limited live scan, saved totals did not increase while the app sought the checkpoint. New rows were added after the boundary matched. The scan was intentionally stopped. Private statistics are excluded. Independent full-thread accuracy, real calls and actual Windows sleep are unverified.
+
+The packaged application supports `--soak <fresh-local-directory>` (two hours) and `--overnight <fresh-local-directory>` (eight hours). Each runs a synthetic hidden WebView2 and verifies storage and sender counts. Keep the machine awake. These are independent of live Messenger and the full traversal algorithm.
+
 ## Beta 3 · Local verification
 
 All 82 .NET tests passed. Resume tests cover both previously counted players that disappear and remount and newly loaded players at the saved edge. Six voice players mounting together reproduced a false stall after four verified corrections. Resetting the retry limit after each persisted correction allowed all six classifications to be updated without changing the total. A regression fixture starts with a 10-message window missing one of the first nine records, then delivers the complete window after the third observation. Beta 2 incorrectly reported 9 as complete in six cases. Beta 3 counted all 10 in each case. The newest slot is deliberately excluded because it defines the initial cutoff. Other tests cover role conflicts, stale saves, hint rejection, hybrid mismatches, DPAPI journal rollback and deletion.

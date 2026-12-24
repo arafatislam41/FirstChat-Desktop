@@ -52,7 +52,7 @@ public static class Importer
             _ when Item.Kinds.Contains(kind) => kind,
             _ => "system"
         };
-        return new((obj["message_id"] ?? obj["id"])?.ToString(), sender, !string.IsNullOrWhiteSpace(self) && string.Equals(sender, self.Trim(), StringComparison.OrdinalIgnoreCase), time, media, Seconds: seconds);
+        return new((obj["message_id"] ?? obj["id"])?.ToString(), sender, !string.IsNullOrWhiteSpace(self) && string.Equals(sender, self.Trim(), StringComparison.OrdinalIgnoreCase), time, media, Seconds: seconds, PhotoCount: (obj["photos"] as JArray)?.Count ?? 0);
     }
     static string Read(Source file, Action<JObject>? each, CancellationToken ct)
     {
@@ -124,7 +124,10 @@ public static class Importer
         {
             foreach (var file in files)
             {
-                var key = Read(file, v => { batch.Add(Parse(v, self)); if (batch.Count == 2000) Flush(); }, ct);
+                var key = Read(file, v => { var item = Parse(v, self);
+                    if (store.LogText && v["content"]?.Type == JTokenType.String && !item.Event)
+                        item = item with { Text = (string?)v["content"] };
+                    batch.Add(item); if (batch.Count == 2000) Flush(); }, ct);
                 if (key != keys[0]) throw new InvalidDataException();
             }
             Flush(); return store.Save(cp with { State = cp.Ambiguous ? "PARTIALLY_COMPLETED" : "COMPLETED" });

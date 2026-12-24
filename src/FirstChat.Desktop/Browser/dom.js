@@ -636,21 +636,21 @@ var FC = (() => {
         }
         const rows2 = ui.missing ? [] : a.resultRows(word);
         const pane2 = rows2.length ? a.resultPane(rows2.at(-1)) : null;
-        let changed2 = false;
+        let changed = false;
         if (!ui.busy && !ui.missing) {
           for (const row of rows2) {
             const fingerprint = a.rowFingerprint(row), t = a.rowEvidence(row)?.timestamp;
             if (!seen.has(fingerprint)) {
               seen.add(fingerprint);
-              changed2 = true;
+              changed = true;
             }
             if (Number.isFinite(t) && (!best || score(t) < score(best.time)))
               best = { time: t, offset: pane2?.scrollTop ?? 0, fingerprint };
           }
-          if (rows2.length && changed2) emit("RESULTS_AVAILABLE", rows2.length);
+          if (rows2.length && changed) emit("RESULTS_AVAILABLE", rows2.length);
           if (rows2.length) emit("READING_RESULTS", rows2.length);
         }
-        if (changed2) emit("VERIFYING_PROGRESS", rows2.length);
+        if (changed) emit("VERIFYING_PROGRESS", rows2.length);
         const sig = [
           ui.index,
           ui.total,
@@ -662,9 +662,9 @@ var FC = (() => {
           rows2.length,
           revision
         ].join("|");
-        const stable = sig === prior && !changed2;
+        const stable = sig === prior && !changed;
         prior = sig;
-        idle = changed2 ? 0 : idle + 1;
+        idle = changed ? 0 : idle + 1;
         if (idle > 65 || seen.size > 2e5) break;
         if (ui.busy || ui.missing) {
           emit("WAITING_FOR_MUTATION");
@@ -2240,9 +2240,13 @@ var FC = (() => {
       const sender = node.getAttribute("data-sender") || label.match(/^(?:Enter,\s*)?Message sent [^\n]*? by ([^:\n]{1,100})(?::|$)/i)?.[1]?.trim() || label.match(/(?:প্রেরক|পাঠিয়েছেন|পাঠিয়েছেন)\s+([^:\n]{1,100})(?::|$)/u)?.[1]?.trim();
       const time = node.querySelector("time[datetime]")?.dateTime || label.split(/ by /i, 1)[0];
       const timestamp = parseTimestampEvidence(time)?.timestamp;
+      const own = (selector2) => [...node.querySelectorAll(selector2)].filter(
+        (n) => !n.closest("blockquote,[data-quoted-message],[aria-hidden=true]")
+      );
+      const photos = own('img[alt="Photo" i],img[alt="\u099B\u09AC\u09BF"],img[alt^="May be an image" i],a[href*="/photo"] img');
       const links = [
         ...node.matches?.("a[href]") ? [node] : [],
-        ...Array.from(node.querySelectorAll?.("a[href]") || [])
+        ...own("a[href]")
       ].filter((a) => !a.closest("[aria-hidden=true]")).map((a) => a.getAttribute("href") || "");
       const reel = links.some((x) => isReelLink(x) || /^\/(?:share\/r|reels?)\/[\w-]+/i.test(x));
       const link = links.some(
@@ -2250,15 +2254,14 @@ var FC = (() => {
           x
         )
       );
-      const type = mediaKind(node, labelled) || (reel ? "reel" : link ? "link" : node.querySelector("video") ? "video" : [...node.querySelectorAll("audio")].some((n) => !n.closest("blockquote,[data-quoted-message]")) ? "audio" : node.querySelector('img[alt="Sticker"]') ? "sticker" : node.querySelector(
-        'img[alt="Photo" i],img[alt="\u099B\u09AC\u09BF"],img[alt^="May be an image" i],a[href*="/photo"] img'
-      ) ? "photo" : "text");
+      const type = mediaKind(node, labelled) || (reel ? "reel" : links.some((h) => /\/posts\//.test(h)) ? "post" : link ? "link" : own("video").length ? "video" : own("audio").length ? "audio" : own('img[alt="Sticker"]').length ? "sticker" : photos.length ? "photo" : "text");
       return {
+        photoCount: type === "photo" ? photos.length : 0,
         id: node.getAttribute("data-message-id") || void 0,
         sender: node.getAttribute("data-is-self") === "true" || /^(you|আপনি)$/i.test(sender || "") ? "You" : sender,
         timestamp,
         type,
-        hint: node.hasAttribute?.("data-forwarded") ? "forwarded" : node.hasAttribute?.("data-edited") ? "edited" : node.querySelector("blockquote,[data-quoted-message]") ? "reply" : node.querySelector("a[download]") ? "file" : links.some((h) => /\/posts\//.test(h)) ? "post" : node.querySelector('img[alt="GIF" i]') ? "gif" : null,
+        hint: node.hasAttribute?.("data-forwarded") ? "forwarded" : node.hasAttribute?.("data-edited") ? "edited" : node.querySelector("blockquote,[data-quoted-message]") ? "reply" : own("a[download]").length ? "file" : links.some((h) => /\/posts\//.test(h)) ? "post" : own('img[alt="GIF" i]').length ? "gif" : null,
         media: node.getAttribute("data-message-id") ? null : [type, node.querySelectorAll("img,video,audio").length, links.length].join("-"),
         ...{
           link: { share: {} },
@@ -2278,24 +2281,43 @@ var FC = (() => {
   var observed;
   var changes;
   var sizes;
-  var changed = 0;
   var last = 0;
+  var removed = [];
+  var overflow = false;
+  function recordChanges(records) {
+    if (records.length) last = performance.now();
+    for (const r of records) {
+      if (r.type !== "childList" || !r.removedNodes.length || r.target.closest?.("blockquote,[data-quoted-message],[data-message-id]")) continue;
+      const left = r.previousSibling?.dataset?.messageId, right = r.nextSibling?.dataset?.messageId;
+      if (!left || !right) continue;
+      for (const n of r.removedNodes) {
+        const id = n.dataset?.messageId;
+        if (!id || n.matches("[aria-hidden=true],[data-quoted-message],blockquote")) continue;
+        if (removed.length >= 256) {
+          overflow = true;
+          return;
+        }
+        removed.push([left, id, right]);
+      }
+    }
+  }
   function watch(log) {
     if (observed === log) return;
     changes?.disconnect();
     sizes?.disconnect();
     observed = log;
     const mark = () => {
-      changed++;
       last = performance.now();
     };
-    changes = new MutationObserver(mark);
+    removed = [];
+    overflow = false;
+    changes = new MutationObserver(recordChanges);
     changes.observe(log, {
       subtree: true,
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["data-message-id", "data-message-type", "aria-busy", "src"]
+      attributeFilter: ["data-message-id", "data-message-type", "aria-busy", "src", "aria-label", "href", "data-call-type", "data-voice-message", "alt", "data-sender"]
     });
     sizes = new ResizeObserver(mark);
     sizes.observe(log);
@@ -2308,7 +2330,11 @@ var FC = (() => {
     const a = new MessengerAdapter();
     const log = a.transcript();
     if (!log) return null;
-    if (q.action === "settled") return observed === log && performance.now() - last >= 130 && changes.takeRecords().length === 0;
+    if (q.action === "settled") {
+      if (observed !== log) return false;
+      recordChanges(changes.takeRecords());
+      return performance.now() - last >= 130;
+    }
     if (q.action === "check") return true;
     if (q.action === "search") {
       const handle = "__fc" + q.handle;
@@ -2361,18 +2387,25 @@ var FC = (() => {
       const c = classifyMessageRecord(x);
       const explicit = ["photo", "video", "audio", "voice", "sticker", "gif", "file", "link", "post", "reel", "reply", "forwarded", "edited", "attachment", "audio-call", "video-call", "missed-call", "reaction", "system", "unsent", "deleted"];
       const kind = !c.countable && c.eventKind !== "system" ? c.eventKind : explicit.includes(x.type) ? x.type : x.hint ?? (c.countable ? c.kind === "text" && /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content) ? "emoji" : c.kind : c.eventKind);
-      return { id: x.id, sender: x.sender, mine: x.sender === "You", time: x.timestamp ? String(x.timestamp) : null, kind, text: x.id && !q.logText ? null : x.content, media: x.media ?? x.type };
+      return { id: x.id, photoCount: x.photoCount, sender: x.sender, mine: x.sender === "You", time: x.timestamp ? String(x.timestamp) : null, kind, text: x.id && !q.logText ? null : x.content, media: x.media ?? x.type };
     });
+    recordChanges(changes.takeRecords());
+    const busy = callOverlay || !sample.noLoading || log.matches("[aria-busy=true]");
+    const transient = busy ? [] : removed.splice(0);
+    const lost = overflow;
+    if (!busy) overflow = false;
     return {
       route: here,
       rows,
+      transient,
+      lost,
       bottom: Math.abs(box.scrollTop - end) < 3,
       top: Math.abs(box.scrollTop - top) < 3,
       evidence: !!(sample.atBoundary && sample.noLoading && !sample.restricted && sample.earliestTimestamp && (sample.profileHeader || sample.introduction)),
       position: box.scrollTop,
       height: box.scrollHeight,
       callActive: callOverlay,
-      busy: callOverlay || !sample.noLoading || log.matches("[aria-busy=true]"),
+      busy,
       reverse
     };
   }

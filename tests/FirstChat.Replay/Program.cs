@@ -56,9 +56,44 @@ class Probe
             await host.View.Dispatcher.InvokeAsync(() => host.View.ExecuteScriptAsync("Array.from(log.querySelectorAll('div')).forEach((n,j)=>n.dataset.messageId='m'+(" + (end - 40) + "+j))")).Task.Unwrap();
         }
     }
+    // Same jump in both feeds. Only the second supports small local movements.
+    class JumpFeed(int threshold) : IConversationAdapter
+    {
+        int offset=960;
+        public bool Jumped;
+        public Task<Frame> ObserveAsync(string route,CancellationToken ct) => Task.FromResult(WindowOf(offset,40,1000));
+        public Task MoveAsync(string route,string action,CancellationToken ct)
+        {
+            if (action=="latest") offset=960;
+            else if (action=="backtrack") offset=Math.Min(960,offset+10);
+            else if (action=="older" && offset<=threshold && !Jumped) { offset-=50;Jumped=true; }
+            else offset=Math.Max(0,offset-10);
+            return Task.CompletedTask;
+        }
+    }
+    class LocalFeed(int threshold): JumpFeed(threshold), IPositionHint
+    {
+        public Task<bool> Restore(string route,double position,double height,CancellationToken ct)=>Task.FromResult(false);
+    }
+    static async Task Recovery(Store store)
+    {
+        foreach (int threshold in new[]{710,610,510,410,310})
+        foreach (bool local in new[]{false,true})
+        {
+            JumpFeed feed=local?new LocalFeed(threshold):new JumpFeed(threshold);
+            long delay=0;
+            bool back=false;
+            var control=new ScanControl { Interval=600,Delay=(ms,_)=>{ if(feed.Jumped && !back)delay+=ms; return Task.CompletedTask; } };
+            var cp=await new Counter(feed,store,control,p=>{if(feed.Jumped && p.Session.Total>1000-threshold) back=true;})
+                .Run(Checkpoint.New(Route),false,default);
+            Log($"jump at={threshold} nearby={local} simulatedRecoveryMs={delay} count={cp.Total} state={cp.State}");
+            if(!back || cp.Total!=1000 || cp.Mine!=500 || cp.State!="COMPLETED")throw new InvalidDataException("jump");
+        }
+    }
     static async Task Run()
     {
         using var store = new Store(Path.Combine(Folder, "synthetic.db"));
+        await Recovery(store);
         foreach (int interval in new[] { 1100, 600, 330 })
         {
             var fake = new Fake((r, m) => WindowOf(Math.Max(0, 960 - 10 * m), 40, 1000));

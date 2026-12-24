@@ -14,7 +14,7 @@ public static class Diagnostics
  }
  </script>
  """;
-    public static async Task Run(string dir, bool soak)
+    public static async Task Run(string dir, bool soak, int minutes = 120)
     {
         Directory.CreateDirectory(dir);
         string output = Path.Combine(dir, "results.txt");
@@ -51,7 +51,9 @@ public static class Diagnostics
                 proc.Refresh(); edge.Refresh(); peak = Math.Max(peak, proc.WorkingSet64);
                 if (i % 30 == 1 || !soak) Log($"tick={i} rows={cp.Total} dup={cp.Duplicates} cpu_ms={proc.TotalProcessorTime.TotalMilliseconds:F0} ram={proc.WorkingSet64} browserParentRam={edge.WorkingSet64} db={new FileInfo(Path.Combine(dir, "validation.db")).Length}");
                 if (soak) await Task.Delay(2000);
-            } while (soak ? timer.Elapsed.TotalMinutes < 120 : i < 3);
+            } while (soak ? timer.Elapsed.TotalMinutes < minutes : i < 3);
+            if (!store.MatchesTotals(cp) || cp.Duplicates != (i - 1) * 20L || store.Messages(cp.Id).Length != 0)
+                throw new InvalidDataException("Final totals or privacy mismatch");
             Log($"PASS hidden WebView2 elapsed={timer.Elapsed.TotalSeconds:F1} expected={100 + (i - 1) * 80} actual={cp.Total} peakWorking={proc.PeakWorkingSet64}");
         }
         catch (Exception e) { Log("FAIL " + e.GetType().Name + " " + e.HResult + " " + e.StackTrace?.Split('\n').FirstOrDefault()); Environment.ExitCode = 1; }

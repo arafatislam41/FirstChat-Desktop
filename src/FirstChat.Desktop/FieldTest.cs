@@ -33,6 +33,35 @@ internal static class FieldTest{
  var batch=await host.ObserveAsync(selected,default);
  Log($"Confirmed stored selection. Records={batch.Rows.Length} stable={batch.Rows.Count(x=>x.Stable)} self={batch.Rows.Count(x=>x.Mine)} unknown={batch.Rows.Count(x=>x.Role==0)}");
  if(args.Contains("--hide"))window.Hide();
+ if(args.Contains("--limited")){
+    if(!args.Contains("--resume-selected") || resumeId==null) {Log("Missing checkpoint reference");return;}
+    string local=Path.Combine(AppContext.BaseDirectory,"isolated-count.db");
+    using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(150));
+    async Task<Checkpoint> Count(Checkpoint start,long cap){
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+        using var db=new Store(local);
+        var ctrl=new ScanControl{Interval=600,Settle=(ms,ct)=>host.Settle(selected,ms,ct)};
+        int reads=0;
+        var cp=await new Counter(host,db,ctrl,p=>{
+            if(++reads%15==0)Log($"phase={p.Session.State} total={p.Session.Total} pending={p.Session.PendingCount}");
+            if(p.Session.Total>=cap)stop.Cancel();
+        }).Run(start,false,stop.Token);
+        if(db.Messages(cp.Id).Length!=0 || !db.MatchesTotals(cp) || !cp.Balanced)
+           throw new InvalidDataException("Check failed");
+        Log($"Saved state={cp.State} total={cp.Total} unknown={cp.Unknown} voice={cp.Voices} shares={cp.Shares} pending={cp.PendingCount} totalsVerified=True log=off");
+        return cp;
+    }
+    var first=await Count(Checkpoint.New(selected),160);
+    if(first.State!="CANCELLED" || limit.IsCancellationRequested || first.Total==0)return;
+    Checkpoint saved;
+    using(var db=new Store(local)) saved=db.Read(first.Id)!;
+    if(saved.Thread!=selected || saved.Total!=first.Total || host.Current!=selected)return;
+    await host.MoveAsync(selected,"latest",limit.Token);
+    await Task.Delay(800,limit.Token);
+    var second=await Count(saved,saved.Total+90);
+    Log($"Resume delta={second.Total-first.Total} verified={second.Total>first.Total && second.Id==first.Id}");
+    return;
+ }
  if(args.Contains("--find")){
  var timer=Stopwatch.StartNew();
  var find=vm.Run(new(selected,"custom",Words:"আসসালামু আলাইকুম"),host,null,"");

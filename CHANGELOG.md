@@ -1,3 +1,12 @@
+# 1.0.0-beta.4 · Windows x64
+
+- Retain transient interior message evidence in the protected checkpoint and prevent false completion after cancellation, restart or disappearance. Check totals against stored rows.
+- Reconcile duplicate media representations, confirm late media in a transaction, distinguish quoted shares from direct sends and track photo items separately.
+- Correct opt-in import text capture. Keep logs disabled by default. Add a local backup and restore workflow for missing sessions only.
+- Try nearby rows before restarting history traversal. Reject stale revisions, preserve manual pauses and discard observations from a superseded page.
+- Add progress details, diagnostic export and Bengali status labels. Distinguish older verification rules in History.
+- Add locked builds, synthetic crash and low-disk tests, generated scenarios, extended hidden-window checks and an installer upgrade test from Beta 3.
+
 # 1.0.0-beta.3 · [Windows prerelease](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.3)
 
 - Fixed a false completion when an interior message appeared after initial loading. Validate the available saved segment, roles and events, including on resume.

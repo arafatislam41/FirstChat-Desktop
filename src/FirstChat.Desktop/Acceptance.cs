@@ -9,6 +9,21 @@ public static class Acceptance
         Shell? shell = null;
         try
         {
+            string previous = Path.Combine(dir,"previous.fixture");
+            if (File.Exists(previous))
+            {
+                string upgraded = Path.Combine(Paths.Root,"upgraded.db");
+                File.Copy(previous, upgraded);
+                using var old = new Store(upgraded);
+                var saved = old.Recent().Single(s=>s.Thread=="synthetic" && s.Total==1248);
+                if (saved.Protocol!=0 || saved.Mine!=416 || !old.MatchesTotals(saved)) throw new Exception("Beta 3 history");
+                var backup = Path.Combine(Paths.Root,"history.fchistory");
+                int entries = old.BackupHistory(backup);
+                using var restored = new Store(Path.Combine(Paths.Root,"restored.db"));
+                if (entries<1 || restored.RestoreHistory(backup)!=entries || restored.Read(saved.Id)?.Total!=1248 ||
+                    restored.RestoreHistory(backup)!=0) throw new Exception("Restore mismatch");
+                Log("PASS Beta 3 history, protected checkpoints and idempotent restore");
+            }
             using (var store = new Store(Paths.Db))
             {
                 var batch = Enumerable.Range(0, 1248).Select(i => new Item("s" + i, i % 3 == 0 ? "You" : "Sample", i % 3 == 0, 1735689600000 + (long)i * 7200000, i % 11 == 0 ? "photo" : i % 17 == 0 ? "link" : "text")).ToArray();
@@ -83,6 +98,35 @@ public static class Acceptance
                 Log("PASS hybrid overlap, immutable export and protected log lifecycle");
             }
             await host.FixturePage(Diagnostics.Fixture(8));
+            await host.View.ExecuteScriptAsync("""
+                (()=>{const r=document.querySelectorAll('[data-message-id]');
+                r[0].innerHTML='<img alt="Photo"><img alt="Photo">caption';
+                r[1].innerHTML='<a href="https://example.org/demo">story</a><a href="https://example.org/demo">preview</a>';
+                r[2].innerHTML='<a href="/reel/123">reel</a><video></video>';
+                r[3].innerHTML='<blockquote><a href="/reel/123">quoted reel</a></blockquote>my reply';
+                r[4].innerHTML='<blockquote><img alt="Photo"></blockquote>another reply';
+                r[5].innerHTML='<audio></audio>';
+                r[6].innerHTML='<div aria-label="Missed audio call"></div>';
+                r[7].innerHTML='<button aria-label="Play voice message"></button>';})()
+                """);
+            await host.ObserveAsync(Browser.Fixture,default);
+            await host.View.ExecuteScriptAsync("""
+                (()=>{const el=document.createElement('div');el.dataset.messageId="brief";
+                log.insertBefore(el,log.querySelector('[data-message-id=m3]'));el.remove()})()
+                """);
+            await host.Settle(Browser.Fixture,330,default);
+            var transient = await host.ObserveAsync(Browser.Fixture,default);
+            if (transient.Transient?.Any(x=>x.SequenceEqual(new[]{"m2","brief","m3"}))!=true)
+                throw new Exception("lost mutation");
+            Log("PASS row inserted and removed between reads");
+            var mixed = await vm.Run(new(Browser.Fixture,"Live"),host,null,"");
+            if (mixed is not {Total:7, Calls:1, Shares:3, Photos:2, Voices:2}) throw new Exception("mixed media");
+            using (var db = vm.Open())
+                if (Analytics.Compute(db,mixed,false).Types.GetValueOrDefault("reply")!=2) throw new Exception("quote attribution");
+            Log("PASS two-photo album, reel, preview, quoted shares, call and players");
+            vm.Last = mixed;
+            await shell.CaptureProgress(dir);
+            await host.FixturePage(Diagnostics.Fixture(8));
             var follow = vm.Run(new(Browser.Fixture, "Count", CatchUp: true), host, null, "");
             for (int i = 0; i < 60 && vm.Last?.Total != 8 && !follow.IsCompleted; i++) await Task.Delay(100);
             await host.View.ExecuteScriptAsync("""
@@ -114,6 +158,17 @@ public static class Acceptance
 public sealed partial class Shell
 {
     internal void FinishTest() { exiting = true; Close(); }
+    internal async Task CaptureProgress(string dir)
+    {
+        Go(7);
+        await Task.Delay(150);
+        UpdateLayout();
+        var image=new RenderTargetBitmap((int)layout.ActualWidth,(int)layout.ActualHeight,96,96,PixelFormats.Pbgra32);
+        image.Render(layout);
+        var png=new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(image));
+        using var file=File.Create(Path.Combine(dir,"progress.png"));png.Save(file);
+    }
     internal async Task VerifyUI(string dir)
     {
         void Capture(string name)

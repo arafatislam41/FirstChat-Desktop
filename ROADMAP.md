@@ -7,6 +7,9 @@
 - [x] Limited live count, pause and resume in a user-selected chat
 - [x] Beta 3 late-message regression, adaptive timing and bounded recovery
 - [x] Optional encrypted journal, post-scan update and verified hybrid overlap
+- [x] Beta 4 pending IDs, duplicate and late media, quote filtering, import logs
+- [x] Local history backup, stale-write guard, simulated disk pressure and process-exit recovery
+- [x] Locked solution restore, generated scenarios, per-minute progress and diagnostics
 - [ ] Resolve live search result detection, then verify date targeting and keyword exhaustion
 - [ ] Compare an entire authorized thread and media breakdown to independent ground truth
 - [ ] Verify real interruption recovery, notifications and multi-hour responsiveness

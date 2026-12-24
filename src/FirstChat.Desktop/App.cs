@@ -6,12 +6,20 @@ public sealed class App : Application
     [STAThread]
     public static int Main(string[] args)
     {
+        // Test profiles are isolated. Normal launches share a single user data folder.
+        bool isolated = args.Length == 2 && args[0] is "--self-test" or "--probe" or "--soak" or "--overnight";
+        using var instance = new Mutex(false, @"Local\FirstChatDesktop-" + Token.Hash(Paths.Root));
+        if (!isolated)
+        {
+            try { if (!instance.WaitOne(0)) { MessageBox.Show("FirstChat Desktop is already open. Check the system tray."); return 0; } }
+            catch (AbandonedMutexException) { /* The previous process exited during a scan. */ }
+        }
         var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
         {
-            if (args.Length == 2 && args[0] is "--soak" or "--probe")
+            if (args.Length == 2 && args[0] is "--soak" or "--probe" or "--overnight")
             {
-                await Diagnostics.Run(Path.GetFullPath(args[1]), args[0] == "--soak"); app.Shutdown(Environment.ExitCode); return;
+                await Diagnostics.Run(Path.GetFullPath(args[1]), args[0] != "--probe", args[0] == "--overnight" ? 480 : 120); app.Shutdown(Environment.ExitCode); return;
             }
             if (args.Length == 2 && args[0] == "--self-test")
             {
@@ -40,6 +48,7 @@ public sealed class App : Application
             }
             catch (Exception ex) { Paths.Log("startup_" + ex.GetType().Name); MessageBox.Show("FirstChat could not open. Check the local data folder.", "FirstChat"); app.Shutdown(1); }
         };
-        return app.Run();
+        try { return app.Run(); }
+        finally { if (!isolated) instance.ReleaseMutex(); }
     }
 }

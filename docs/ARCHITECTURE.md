@@ -1,5 +1,15 @@
 # Architecture
 
+## Beta 4 reliability changes
+
+The scanner serializes observation, verification, SQLite commit and movement. A background queue that discards old frames could mask a gap. Full-frame verification remains authoritative. A document-local MutationObserver keeps at most 256 adjacent removal hints. It retains no body text. A hint is checked against the saved order and never counted directly. This can detect some short-lived rows between polls in supported DOM layouts. It cannot see records that were never rendered.
+
+Checkpoint revision checks reject concurrent stale saves even if totals did not change. The encrypted payload can retain an unresolved ordered window, a proof of role and type, and a pending count. Confirmation atomically commits newly verified rows and clears that evidence. The normal reports retain aggregate pending counts and remove the window, proof and resume data. Sender uncertainty remains distinct from coverage.
+
+Media corrections require repeated evidence for the same role and ID. Compatible duplicate representations collapse to one. Batch corrections roll back together on conflict. A photo count reflects observed photo items, not independent file downloads. A history backup copies sessions, records, protected names and journal rows only. Restore validates decrypted checkpoints and stored counts before committing previously absent sessions.
+
+## Components
+
 FirstChat.Desktop owns the WPF shell, coordinator, system tray, reports and dedicated WebView2 controller. A Windows dispatcher handles browser work. The coordinator schedules a single active operation, publishes progress to the UI and persists queued work. Hiding the shell leaves the embedded page available. Sleep and exit interrupt processing.
 
 The browser adapter checks the selected conversation and observes rendered rows. The browser directory contains adapted MIT extension logic and the desktop bridge. esbuild produces the embedded dom.js. Change the sources and regenerate the bundle. Never depend on internal Messenger endpoints.

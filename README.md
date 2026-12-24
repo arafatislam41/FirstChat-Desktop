@@ -10,12 +10,12 @@
 ![Windows](https://img.shields.io/badge/Windows-x64-0078d4)
 ![.NET](https://img.shields.io/badge/.NET-10-512bd4)
 [![License](https://img.shields.io/badge/license-MIT-168272)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.0--beta.3-orange)](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.3)
+[![Version](https://img.shields.io/badge/version-1.0.0--beta.4-orange)](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.4)
 ![Downloads](https://img.shields.io/github/downloads/arafatislam41/FirstChat-Desktop/total)
 
-**Beta 3 · [What changed](docs/RELEASE.md) · [Upgrade from earlier betas](docs/INSTALL.md#upgrade-from-beta-1)**
+**Beta 4 · [What changed](docs/RELEASE.md) · [Upgrade from earlier betas](docs/INSTALL.md#upgrade-from-beta-1)**
 
-**[Download installer](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.3/FirstChat-Desktop-Setup-v1.0.0-beta.3-x64.exe) · [Portable ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.3/FirstChat-Desktop-v1.0.0-beta.3-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.3/SHA256SUMS.txt)**
+**[Download installer](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.4/FirstChat-Desktop-Setup-v1.0.0-beta.4-x64.exe) · [Portable ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.4/FirstChat-Desktop-v1.0.0-beta.4-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.4/SHA256SUMS.txt)**
 
 [বাংলা নির্দেশিকা](README.bn.md) · [Installation](docs/INSTALL.md) · [Known limitations](docs/RELEASE.md) · [Privacy](PRIVACY.md)
 
@@ -24,11 +24,20 @@
 FirstChat Desktop counts individual messages in a conversation you select. Compare sender totals, explore activity by date and save a report on your PC. The app uses its own browser profile and works independently of the Chrome extension.
 
 > [!IMPORTANT]
-> **Beta for personal analysis.** Local tests passed for counting, tray operation and exports. A live scan resumed, then stopped at an unresolved gap. Full counts remain unverified. Search stalled in Beta 1. Check coverage before relying on totals or dates. The Windows binaries are unsigned.
+> **Beta for personal analysis.** Local tests passed for counting, tray operation and exports. A limited live scan resumed and added further records before a planned stop. Full counts remain unverified. Search stalled in Beta 1. Check coverage before relying on totals or dates. The Windows binaries are unsigned.
 
 ![Dashboard with synthetic data](assets/dashboard.png)
 
-## New in Beta 3
+## New in Beta 4
+
+- **Unresolved messages survive a restart.** When an ID appears briefly inside a saved window, the app keeps the unconfirmed sequence. If it disappears, counting stops with a partial result. Resume that scan to recheck it.
+- **Media attribution** groups compatible duplicate players, filters quoted shares and lists observed photo items separately from the number of messages. Several delayed media types can be corrected together.
+- **History backup** under Privacy restores missing scans on the same Windows account. Keep the file private. It contains metadata and any saved, protected text. Browser data and settings are excluded.
+- **Task manager** shows pending IDs, sender uncertainty, retries, media corrections and recent progress. Save a diagnostic summary without names, message bodies or chat routes.
+
+![Task manager with synthetic media](assets/progress.png)
+
+## Other features
 
 - **Late messages** · If a previously missing ID appears between verified neighbours, FirstChat rechecks the sequence before committing the extra record. A changed sender role or newly recognized call can stop a count for review.
 - **Adaptive waiting** · Balanced and Performance check for changes to the transcript. Eco keeps fixed delays. A position hint can shorten recovery, but matching IDs remain necessary.
@@ -39,7 +48,7 @@ FirstChat Desktop counts individual messages in a conversation you select. Compa
 
 ## What happens when a scan is interrupted?
 
-| During a full count | Beta 3 behavior |
+| During a full count | Beta 4 behavior |
 | --- | --- |
 | A new message arrives | The scan keeps its original cutoff. Choose **Update new messages** after completion to include later arrivals. |
 | A recognized call dialog appears | The app waits without scrolling or increasing the count. Call records are separate from messages. |
@@ -76,10 +85,12 @@ Use only conversations you have permission to process. Sign in on the provider p
 
 | Test | Result |
 | --- | --- |
-| Local beta 3 suite | 82 passed, 0 failed |
+| Local Beta 4 suite | 106 passed, 0 failed |
+| Briefly visible messages | 0 false completions in 8 interior positions, with recovery after reopening |
+| Generated scenarios | 10,000 cases, including 2,000 resumptions after safe stops |
 | Delayed rows | All nine positions tested returned 10 of 10, including both voice messages |
 | Repeated interruption fixture | 1,000 messages, five jumps and calls, no duplicate count |
-| Beta 3 portable WebView2 test | Voice players, call dialog, quoted audio, count and report export passed |
+| Beta 4 portable WebView2 test | Voice players, call dialog, quoted audio, count and report export passed |
 | Beta 1 synthetic storage benchmark | Up to 1,100,000 records, no detected count or sender mismatch |
 | Beta 1 hidden WebView2 fixture | 70,980 of 70,980 records in 30 minutes |
 | Beta 1 Windows 11 x64 packaging | Setup, reinstall, uninstall and portable launch passed |
@@ -96,7 +107,8 @@ On Windows x64 with .NET 10 SDK, WebView2 Runtime, Node.js and PowerShell 7, run
 ```powershell
 npm ci
 npm run build
-dotnet build FirstChat.Desktop.sln -c Release
+dotnet restore FirstChat.Desktop.sln --locked-mode
+dotnet build FirstChat.Desktop.sln -c Release --no-restore
 dotnet test FirstChat.Desktop.sln -c Release --no-build
 dotnet run --project src/FirstChat.Desktop
 ```

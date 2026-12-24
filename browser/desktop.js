@@ -4,16 +4,33 @@ import {readBatch} from './live/scan.js'
 import {classifyMessageRecord} from './analytics/count-policy.js'
 import {state} from './storage/storage-manager.js'
 
-let observed, changes, sizes, changed=0, last=0
+let observed, changes, sizes, last=0, removed=[], overflow=false
+// Keep only adjacent IDs, never DOM objects or message bodies. A removal
+// between observations is evidence to recheck, not a new counted row.
+function recordChanges(records){
+ if(records.length)last=performance.now()
+ for(const r of records){
+   if(r.type!=='childList'||!r.removedNodes.length||r.target.closest?.('blockquote,[data-quoted-message],[data-message-id]'))continue
+   const left=r.previousSibling?.dataset?.messageId, right=r.nextSibling?.dataset?.messageId
+   if(!left||!right)continue
+   for(const n of r.removedNodes){
+     const id=n.dataset?.messageId
+     if(!id||n.matches('[aria-hidden=true],[data-quoted-message],blockquote'))continue
+     if(removed.length>=256){overflow=true;return}
+     removed.push([left,id,right])
+   }
+ }
+}
 function watch(log) {
  if(observed===log)return
  changes?.disconnect()
  sizes?.disconnect()
  observed=log
- const mark=()=>{changed++;last=performance.now()}
- changes=new MutationObserver(mark)
+ const mark=()=>{last=performance.now()}
+ removed=[];overflow=false
+ changes=new MutationObserver(recordChanges)
  changes.observe(log,{subtree:true,childList:true,characterData:true,attributes:true,
-   attributeFilter:['data-message-id','data-message-type','aria-busy','src']})
+   attributeFilter:['data-message-id','data-message-type','aria-busy','src','aria-label','href','data-call-type','data-voice-message','alt','data-sender']})
  sizes=new ResizeObserver(mark)
  sizes.observe(log)
  for(const el of log.querySelectorAll('video,img,audio').values())sizes.observe(el)
@@ -25,7 +42,11 @@ export function run(q){
  const a=new MessengerAdapter()
  const log=a.transcript()
  if(!log)return null
- if(q.action==='settled')return observed===log && performance.now()-last>=130 && changes.takeRecords().length===0
+ if(q.action==='settled'){
+    if(observed!==log)return false
+    recordChanges(changes.takeRecords())
+    return performance.now()-last>=130
+ }
  if(q.action==='check')return true
  if(q.action==='search'){
     const handle='__fc'+q.handle
@@ -73,9 +94,14 @@ export function run(q){
     const c=classifyMessageRecord(x)
     const explicit=['photo','video','audio','voice','sticker','gif','file','link','post','reel','reply','forwarded','edited','attachment','audio-call','video-call','missed-call','reaction','system','unsent','deleted']
     const kind=!c.countable && c.eventKind!=='system'?c.eventKind:explicit.includes(x.type)?x.type:x.hint??(c.countable?c.kind==='text'&&/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content)?'emoji':c.kind:c.eventKind)
-    return {id:x.id,sender:x.sender,mine:x.sender==='You',time:x.timestamp?String(x.timestamp):null,kind,text:x.id&&!q.logText?null:x.content,media:x.media??x.type}
+    return {id:x.id,photoCount:x.photoCount,sender:x.sender,mine:x.sender==='You',time:x.timestamp?String(x.timestamp):null,kind,text:x.id&&!q.logText?null:x.content,media:x.media??x.type}
  })
- return {route:here,rows,bottom:Math.abs(box.scrollTop-end)<3,top:Math.abs(box.scrollTop-top)<3,
+ recordChanges(changes.takeRecords())
+ const busy=callOverlay||!sample.noLoading||log.matches('[aria-busy=true]')
+ const transient=busy?[]:removed.splice(0)
+ const lost=overflow
+ if(!busy)overflow=false
+ return {route:here,rows,transient,lost,bottom:Math.abs(box.scrollTop-end)<3,top:Math.abs(box.scrollTop-top)<3,
  evidence:!!(sample.atBoundary&&sample.noLoading&&!sample.restricted&&sample.earliestTimestamp&&(sample.profileHeader||sample.introduction)),
- position:box.scrollTop,height:box.scrollHeight,callActive:callOverlay,busy:callOverlay||!sample.noLoading||log.matches('[aria-busy=true]'),reverse}
+ position:box.scrollTop,height:box.scrollHeight,callActive:callOverlay,busy,reverse}
 }

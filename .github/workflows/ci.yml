@@ -17,8 +17,11 @@ jobs:
           node-version: '24'
       - run: npm ci
       - run: npm run build
-      - run: dotnet build FirstChat.Desktop.sln -c Release
+      - run: dotnet restore FirstChat.Desktop.sln --locked-mode
+      - run: dotnet restore tests/FirstChat.Replay --locked-mode
+      - run: dotnet build FirstChat.Desktop.sln -c Release --no-restore
       - run: dotnet test FirstChat.Desktop.sln -c Release --no-build
+      - run: dotnet run --project tests/FirstChat.PerformanceTests -c Release --no-build -- --crash-test
       - name: Build local packages
         shell: pwsh
         run: |
@@ -26,12 +29,15 @@ jobs:
             choco install innosetup --version=6.4.3 -y
           }
           ./scripts/package.ps1
+          git diff --exit-code -- "**/packages.lock.json"
       - name: Validate setup, reinstall, uninstall and portable app on a clean runner
         if: github.event_name != 'pull_request'
         timeout-minutes: 10
         shell: pwsh
         run: |
-          try { ./scripts/accept.ps1 }
+          $prior = Join-Path $env:RUNNER_TEMP 'firstchat-prior.exe'
+          Invoke-WebRequest -Uri 'https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.3/FirstChat-Desktop-Setup-v1.0.0-beta.3-x64.exe' -OutFile $prior
+          try { ./scripts/accept.ps1 -PreviousSetup $prior }
           finally {
             if (Test-Path artifacts/qa-location.txt) {
               $qa = Get-Content artifacts/qa-location.txt

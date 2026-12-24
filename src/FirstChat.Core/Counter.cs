@@ -14,6 +14,10 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
         string[] before = [], latest = [], anchor = incremental ? start.Latest : start.Previous;
         string signature = "";
         string? pendingRepair = null;
+        int pendingReads = 0;
+        var startup = new HashSet<string>();
+        int localTries = 0;
+        static string Evidence(Item[] items) => Token.Hash(string.Join('|', items.Select(x => x.Key + x.Role + x.Kind)));
         bool inSaved = false;
         var priorRoles = new Dictionary<string, (int Role, bool Event, string Kind)>();
         string? roleMismatch = null;
@@ -33,15 +37,20 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
         }
         Checkpoint Finish(Stage s, string reason)
         {
+            if (s == Stage.COMPLETED && (cp.PendingCount != 0 || !cp.Balanced || !store.MatchesTotals(cp)))
+            {
+                s = Stage.STALLED;
+                reason = "Unresolved IDs or totals. Review the saved count.";
+            }
             Report(s, reason); if (incremental && s != Stage.COMPLETED) return cp; return store.Save(cp);
         }
         try
         {
             if (start.Total > 0 && !incremental && !seeking)
                 return Finish(Stage.STALLED, "Missing checkpoint. Use a separate full recount.");
-            if (incremental && (start.State != "COMPLETED" || anchor.Length == 0 || anchor.Any(k => k[0] != 'I') || start.Ambiguous))
+            if (incremental && (start.PendingCount > 0 || start.State != "COMPLETED" || anchor.Length == 0 || anchor.Any(k => k[0] != 'I') || start.Ambiguous))
                 return Finish(Stage.STALLED, "Update requires stable identifiers and verified history. Recount instead.");
-            Report(Stage.INITIALIZING, "Checking thread"); if (!incremental) store.Save(cp);
+            Report(Stage.INITIALIZING, "Checking thread"); if (!incremental) cp = store.Save(cp);
             while (true)
             {
                 await control.Wait(0, ct);
@@ -53,6 +62,7 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     if (f.Route != thread) return Finish(Stage.WAITING_FOR_CONVERSATION, "Thread changed");
                     if (f.CallActive)
                     {
+                        roleMismatch = pendingRepair = null;
                         stable = 0;
                         Report(Stage.RECOVERING, "Call in progress. Waiting without counting.");
                         await control.Wait(2000, ct);
@@ -67,18 +77,18 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     if (groups.Any(g => g.Any(x => x.Role != g.First().Role || x.Event != g.First().Event)))
                         throw new CoverageException("Conflicting sender or event");
                     cp = cp with { SeenAgain = cp.SeenAgain + visible.Length - groups.Length };
-                    f = f with { Rows = groups.Select(g => g.First()).ToArray() };
+                    f = f with { Rows = groups.Select(MessageIdentityEngine.Merge).ToArray() };
                     waiting = 0;
                 }
                 catch (Exception e) when (e is TimeoutException or CoverageException or System.Runtime.InteropServices.COMException)
                 {
-                    pendingRepair = null;
+                    roleMismatch = pendingRepair = null;
                     stable = 0;
                     if (++waiting > 15) return Finish(Stage.STALLED, "Page unavailable. Reopen the selected chat and resume.");
                     Report(Stage.RECOVERING, "Waiting for a stable transcript");
                     await control.Wait(Math.Min(4000, waiting * 450), ct); continue;
                 }
-                if (control.Paused) continue;
+                if (control.Paused) { stable = 0; pendingRepair = roleMismatch = null; continue; }
                 var rows = f.Rows; var keys = rows.Select(x => x.Key).ToArray();
                 if (!ready)
                 {
@@ -102,9 +112,19 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                         }
                         keys = keys[..(tip + 1)];
                         rows = rows[..(tip + 1)];
-                        var value = Token.Hash(string.Join('|', rows.Select(x => x.Key + x.Role + x.Kind)));
+                        if (!seeking)
+                        {
+                            startup.UnionWith(keys);
+                            if (startup.Count > 50000) return Finish(Stage.STALLED, "Unstable initial history");
+                        }
+                        var value = Evidence(rows);
                         stable = signature == value ? stable + 1 : 0; signature = value;
-                        if (stable >= 2) { ready = true; latest = keys; stable = 0; }
+                        if (stable >= 2)
+                        {
+                            if (!seeking && startup.Except(keys).Any())
+                                return Finish(Stage.STALLED, "Messages disappeared before the first checkpoint");
+                            ready = true; latest = keys; stable = 0;
+                        }
                     }
                     if (!ready)
                     {
@@ -120,49 +140,103 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     int cut = Array.LastIndexOf(keys, before[^1]);
                     if (cut >= 0 && cut + 1 < keys.Length) { rows = rows[..(cut + 1)]; keys = keys[..(cut + 1)]; }
                 }
+                if (f.Lost) return Finish(Stage.STALLED, "Page changed too quickly. Check the last saved boundary.");
+                if (!seeking && !incremental && cp.Pending == null && before.Length >= 2 && f.Transient is { Length: > 0 })
+                {
+                    var candidates = new Dictionary<int, string>();
+                    foreach (var trio in f.Transient)
+                    {
+                        if (trio.Length != 3 || trio.Any(string.IsNullOrEmpty))
+                            return Finish(Stage.STALLED, "Malformed change evidence");
+                        var left = Array.IndexOf(before, "I"+Token.Hash(trio[0]));
+                        var mid = "I"+Token.Hash(trio[1]);
+                        if (left < 0 || left+1 >= before.Length || before[left+1] != "I"+Token.Hash(trio[2]) ||
+                            keys.Contains(mid) || store.Has(cp.Id,mid)) continue;
+                        if (candidates.TryGetValue(left, out var other) && other!=mid)
+                            return Finish(Stage.STALLED, "Several transient messages in one gap. Recount.");
+                        candidates[left]=mid;
+                    }
+                    if (candidates.Count>0)
+                    {
+                        var expected=before.ToList();
+                        foreach(var entry in candidates.OrderByDescending(x=>x.Key)) expected.Insert(entry.Key+1,entry.Value);
+                        cp=store.Save(cp with {Pending=expected.ToArray(),PendingCount=candidates.Count,PendingProof=null});
+                    }
+                }
+                // A witnessed insertion is a durable obligation. Losing the DOM row,
+                // pausing, or reopening the app cannot silently clear it.
+                if (!incremental && cp.Pending is { Length: > 0 } pending)
+                {
+                    int startAt = Array.IndexOf(keys, pending[0]);
+                    if (!seeking || startAt >= 0)
+                    {
+                        var candidate = startAt >= 0 && keys.Skip(startAt).Take(pending.Length).SequenceEqual(pending)
+                            ? Evidence(rows[startAt..(startAt + pending.Length)]) : null;
+                        if (candidate == null || pendingRepair != candidate || cp.PendingProof != null && candidate != cp.PendingProof)
+                        {
+                            pendingRepair = candidate;
+                            if (++pendingReads > 5) return Finish(Stage.STALLED, "Unresolved late message. Resume to verify.");
+                            Report(Stage.RECOVERING, "Verifying previously seen message IDs");
+                            await control.Wait(Math.Max(350, control.Interval), ct);
+                            continue;
+                        }
+                        // Re-enter the ordinary insertion path only for the exact saved window.
+                        before = cp.Previous;
+                        if (MessageIdentityEngine.Insertions(before, pending) == null)
+                            return Finish(Stage.STALLED, "Saved window changed");
+                        seeking = false;
+                        rows = rows[startAt..(startAt + pending.Length)];
+                        keys = pending;
+                    }
+                }
+                if (!incremental && !seeking && cp.Pending == null &&
+                    MessageIdentityEngine.Insertions(before, keys) is { Length: > 0 } witnessed)
+                {
+                    // Capture an insertion before delayed media validation can defer the frame.
+                    cp = store.Save(cp with { Pending = keys, PendingCount = witnessed.Length, PendingProof = Evidence(rows) });
+                }
                 // Same ID can resolve to a call card after text has rendered.
                 // Do not certify a total when the counted role/event classification changed.
                 if (!incremental && !seeking && priorRoles.Count > 0)
                 {
-                    var conflict = Array.FindIndex(rows, x => priorRoles.TryGetValue(x.Key, out var prior) &&
-                        (prior.Role != x.Role || prior.Event != x.Event || (prior.Kind != "voice" && x.Kind == "voice")));
-                    if (conflict >= 0)
+                    var changes = new List<Item>();
+                    foreach (var row in rows)
                     {
-                        var row = rows[conflict];
-                        var prior = priorRoles[row.Key];
-                        // A virtualized player can disappear and remount after resume.
-                        // Reuse an exact persisted role/event/voice match without writing twice.
-                        if (row.Stable && row.Role != 0 && prior.Role == row.Role && !prior.Event &&
-                            row.Kind == "voice" && store.Disagreement(cp.Id, row, false) == null)
+                        if (!priorRoles.TryGetValue(row.Key, out var prior)) continue;
+                        if (prior.Role != row.Role || prior.Event != row.Event)
                         {
-                            priorRoles[row.Key] = (row.Role, false, "voice");
-                            roleMismatch = null;
-                            conflictBudget = 0;
+                            changes.Add(row);
                             continue;
                         }
-                        string proof = row.Key + row.Role + row.Kind;
+                        if (!MessageIdentityEngine.Promotion(prior.Kind, row.Kind)) continue;
+                        // Players can briefly disappear on resume. Reuse an already
+                        // verified classification without adding another correction.
+                        if (store.Disagreement(cp.Id, row, false) == null)
+                            priorRoles[row.Key] = (row.Role, row.Event, row.Kind);
+                        else changes.Add(row);
+                    }
+                    if (changes.Count > 0)
+                    {
+                        string proof = Evidence(changes.ToArray());
                         if (++conflictBudget > 12) return Finish(Stage.STALLED, "Unstable message evidence");
                         if (roleMismatch != proof) mismatchReads = 0;
                         roleMismatch = proof;
                         if (++mismatchReads >= 3)
                         {
-                            if (row.Kind == "voice" && prior.Role == row.Role && !prior.Event &&
-                                store.ConfirmVoice(cp, row) is { } fixedVoice)
-                            {
-                                // A persisted promotion resolves one distinct ID. Limit consecutive
-                                // inconclusive reads, even when several players mount together.
-                                conflictBudget = 0;
-                                cp = fixedVoice;
-                                priorRoles[row.Key] = (row.Role, false, "voice");
-                                roleMismatch = null;
-                                continue;
-                            }
-                            string reason = prior.Role != row.Role ? "Changed sender role" :
-                                prior.Event != row.Event ? "Changed message/event classification" : "Conflicting media type";
-                            return Finish(Stage.STALLED, reason + ". Saved the last count for review.");
+                            if (changes.Any(x => priorRoles[x.Key].Role != x.Role))
+                                return Finish(Stage.STALLED, "Changed sender role. Saved the last count.");
+                            if (changes.Any(x => priorRoles[x.Key].Event != x.Event))
+                                return Finish(Stage.STALLED, "Changed event classification. Saved the last count.");
+                            if (store.ConfirmBatch(cp, changes) is not { } corrected)
+                                return Finish(Stage.STALLED, "Unverified media change");
+                            cp = corrected;
+                            foreach (var row in changes) priorRoles[row.Key] = (row.Role, row.Event, row.Kind);
+                            roleMismatch = null;
+                            conflictBudget = 0;
+                            continue;
                         }
                         stable = 0;
-                        Report(Stage.RECOVERING, "Rechecking delayed sender or player");
+                        Report(Stage.RECOVERING, "Rechecking delayed sender or media");
                         await control.Wait(Math.Max(600, control.Interval), ct);
                         continue;
                     }
@@ -173,12 +247,13 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                 if (!incremental && !seeking && match.Gap &&
                     MessageIdentityEngine.Insertions(before, keys) is { } inserted)
                 {
-                    var proof = Token.Hash(string.Join('|', rows.Select(x => x.Key + x.Role + x.Kind)));
+                    var proof = Evidence(rows);
                     stable = 0;
                     if (pendingRepair != proof)
                     {
                         if (++gaps > 6) return Finish(Stage.STALLED, "Changing message order");
                         pendingRepair = proof;
+                        if (cp.Pending == null) return Finish(Stage.STALLED, "Unverified insertion");
                         Report(Stage.RECOVERING, "Confirming late messages");
                         await control.Wait(control.Interval, ct);
                         continue;
@@ -189,12 +264,12 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     var offset = Array.IndexOf(tip, before[0]);
                     if (offset >= 0 && tip.Skip(offset).Take(before.Length).SequenceEqual(before))
                         tip = [.. tip.Take(offset), .. keys, .. tip.Skip(offset + before.Length)];
-                    cp = store.Commit(cp with { Recovered = cp.Recovered + inserted.Length },
+                    cp = store.Commit(cp with { Pending = null, PendingProof = null, PendingCount = 0, Recovered = cp.Recovered + inserted.Length },
                         inserted.Select(i => rows[i]).ToArray(), keys, names, ct, tip);
                     priorRoles = rows.ToDictionary(x => x.Key, x => (x.Role, x.Event, x.Kind));
                     before = keys;
                     pendingRepair = null;
-                    gaps = idle = 0;
+                    pendingReads = gaps = idle = 0;
                     continue;
                 }
                 pendingRepair = null;
@@ -238,10 +313,22 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                             continue;
                         }
                     }
+                    // Try nearby overlapping rows first. Never advance totals from coordinates.
+                    if (!incremental && !seeking && adapter is IPositionHint && localTries < 2 &&
+                        keys.Length >= 3 && before.Length >= 3 && !keys.Contains(before[0]))
+                    {
+                        localTries++;
+                        bool onNewerSide = store.AllKnown(cp.Id, keys);
+                        Report(Stage.RECOVERING, "Checking nearby saved rows");
+                        await adapter.MoveAsync(thread, onNewerSide ? "careful" : "backtrack", ct);
+                        await control.Wait(control.Interval, ct);
+                        continue;
+                    }
                     if (++gaps > 3)
                     {
                         if (incremental || cp.Previous.Length == 0 || ++restarts > 2)
                             return Finish(Stage.STALLED, "History gap. Last verified count preserved.");
+                        cp = cp with { Restarts = cp.Restarts + 1 };
                         ready = false;
                         seeking = true;
                         inSaved = false;
@@ -339,8 +426,8 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                                 await control.Wait(Math.Max(control.Interval, 600), ct);
                                 continue;
                             }
-                            if (!incremental && mismatchReads >= 3 && changed.Reason == "voice classification" &&
-                               store.ConfirmVoice(cp, changed.Row) is { } corrected)
+                            if (!incremental && mismatchReads >= 3 && changed.Reason == "media classification" &&
+                               store.ConfirmMedia(cp, changed.Row) is { } corrected)
                             {
                                 conflictBudget = 0;
                                 cp = corrected;
@@ -355,7 +442,7 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                         {
                             if (store.AnyKnown(cp.Id, additions.Select(x => x.Key).ToArray()))
                                 return Finish(Stage.STALLED, "Unexpected old message after the update boundary.");
-                            cp = store.Commit(cp with { State = "COMPLETED" }, additions, cp.Previous, names, ct, latest);
+                            cp = store.Commit(cp with { State = "PROCESSING_MESSAGES" }, additions, cp.Previous, names, ct, latest);
                             return Finish(Stage.COMPLETED, "New records added. Older edits and deletions were not rechecked.");
                         }
                         if (store.AnyKnown(cp.Id, keys[..at]))
@@ -393,7 +480,7 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     if (cp.Total == 0 || cp.Ambiguous || !cp.Balanced) return Finish(Stage.PARTIALLY_COMPLETED, "Boundary reached with uncertain identities.");
                     return Finish(Stage.COMPLETED, "Accessible boundary verified. Unavailable history remains outside coverage.");
                 }
-                if (match.Take > 0) { nudges = 0; triedHint = false; }
+                if (match.Take > 0) { localTries = nudges = 0; triedHint = false; }
                 if (f.Top && !f.Evidence && idle >= 5 && nudges < 3)
                 {
                     // Re-enter the loading threshold after delayed layout changes.

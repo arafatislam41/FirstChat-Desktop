@@ -54,11 +54,16 @@ public sealed partial class Coordinator : ObservableObject
     CancellationTokenSource? cancel;
     ScanControl control = new();
     public volatile bool RetryRequested;
+    public bool UserPaused { get; private set; }
+    public long LastMinute { get; private set; }
+    readonly Queue<(long Time, long Total)> rates = new();
     public bool Suspended;
     public bool Offline;
     [ObservableProperty] string message = "Ready";
     [ObservableProperty] string browserStatus = "Not opened";
-    public void Pause(bool flag) { if (!Running) return; control.Paused = flag; Message = flag ? "PAUSED" : "RUNNING"; }
+    public void Pause(bool flag, bool automatic = false) { if (!Running) return;
+        if (!automatic) UserPaused = flag;
+        control.Paused = flag || UserPaused; Message = control.Paused ? "PAUSED" : "RUNNING"; }
     public void Cancel() { QueuePaused = true; cancel?.Cancel(); }
     public int Delay => Settings.Speed switch { 0 => 1100, 2 => 330, _ => 600 };
     public async Task<Checkpoint?> Run(Job job, Browser? browser, string[]? files, string self)
@@ -66,9 +71,15 @@ public sealed partial class Coordinator : ObservableObject
         if (Running) return null;
         bool logging = job.LogText && job.Mode is "Count" or "Import" or "Live";
         if (browser != null) browser.LogText = logging;
+        rates.Clear(); LastMinute = 0; UserPaused = false;
         Active = job; cancel = new(); var ct = cancel.Token;
         control = new() { Interval = Delay }; Message = "INITIALIZING"; Last = null;
-        var progress = new Progress<ProgressInfo>(p => { if (Active != job) return; Last = p.Session; if (!Paused) Message = p.Session.State + "  ·  " + p.Detail; });
+        var progress = new Progress<ProgressInfo>(p => { if (!ReferenceEquals(Active,job)) return;
+            long now = Environment.TickCount64;
+            rates.Enqueue((now,p.Session.Total));
+            while (rates.Count > 1 && rates.Peek().Time < now - 60000) rates.Dequeue();
+            LastMinute = Math.Max(0, p.Session.Total - rates.Peek().Total);
+            Last = p.Session; if (!Paused) Message = p.Session.State + "  ·  " + p.Detail; });
         Action<ProgressInfo> emit = ((IProgress<ProgressInfo>)progress).Report;
         try
         {
@@ -97,7 +108,9 @@ public sealed partial class Coordinator : ObservableObject
                 {
                     var batch = await browser.ObserveAsync(job.Route, ct);
                     if (batch.Busy || batch.Rows.Length == 0) throw new CoverageException("No records");
-                    return store.Commit(s with { State = "PARTIALLY_COMPLETED" }, batch.Rows, [], Settings.Names, ct);
+                    var rows = batch.Rows.Where(x => x.Stable).GroupBy(x => x.Id).Select(MessageIdentityEngine.Merge).ToArray();
+                    if (rows.Length == 0) throw new CoverageException("No verified IDs");
+                    return store.Commit(s with { State = "PARTIALLY_COMPLETED", Ambiguous = batch.Rows.Any(x => !x.Stable) }, rows, [], Settings.Names, ct);
                 }
                 if (job.Mode is "Count" or "Update" or "Scroll")
                 {
@@ -140,7 +153,7 @@ public sealed partial class Coordinator : ObservableObject
         }
         var options = new { searchMode = job.Mode == "custom" ? "exhaustive" : job.Mode, enabledCategories = job.Mode == "custom" ? new[] { "_custom_only" } : Array.Empty<string>(), targetDate = job.Date, customKeywords = words, autoResume = cursor != null };
         string? prior = null; int stalled = 0; bool paused = false;
-        store.Save(s);
+        s = store.Save(s);
         try
         {
             await browser.Eval<bool>(job.Route, new { thread = job.Route, action = "search", handle, cursor, options }, ct);

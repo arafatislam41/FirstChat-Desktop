@@ -9,6 +9,9 @@ public sealed class Browser : IConversationAdapter, IPositionHint, IDisposable
     public Browser(bool synthetic = false) { test = synthetic; View.Active = test; }
     public string? Current => test ? Fixture : Ready ? Token.Thread(View.Source?.AbsoluteUri) : null;
     bool failed;
+    int unresponsive, reloads;
+    long navigation;
+    public bool NeedsRestart => failed;
     public bool LogText;
     readonly string reader = "__fcRead" + Guid.NewGuid().ToString("N");
     string? installed;
@@ -45,6 +48,7 @@ public sealed class Browser : IConversationAdapter, IPositionHint, IDisposable
         core.NavigationStarting += (_, e) =>
         {
             if (!Token.Allowed(e.Uri) && !(test && e.Uri.StartsWith("data:text/html")) && e.Uri != "about:blank") { e.Cancel = true; Status?.Invoke("Navigation blocked"); return; }
+            navigation++;
             installed = null;
             Status?.Invoke("Loading");
         };
@@ -55,24 +59,36 @@ public sealed class Browser : IConversationAdapter, IPositionHint, IDisposable
         core.ProcessFailed += (_, e) =>
         {
             Status?.Invoke("Browser interrupted");
-            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) { try { core.Reload(); } catch { failed = true; } }
-            else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) failed = true;
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            {
+                failed = true;
+                return;
+            }
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive && ++unresponsive < 2)
+                return;
+            if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+            {
+                if (++reloads > 2) { failed = true; return; }
+                try { core.Reload(); } catch { failed = true; }
+            }
         };
     }
     public Task<T?> Eval<T>(string thread, object command, CancellationToken ct) => View.Dispatcher.InvokeAsync(async () =>
     {
         if (Current != thread || !Ready) throw new CoverageException("Select the original thread");
+        long generation = navigation;
         string args = JsonSerializer.Serialize(command, json);
         string raw = "null";
         if (installed == thread)
             raw = await View.ExecuteScriptAsync($"globalThis.{reader}?.({args})").WaitAsync(TimeSpan.FromSeconds(20), ct);
-        if (raw == "null" && Current == thread)
+        if (raw == "null" && generation == navigation && Current == thread)
         {
             var expression = "(()=>{" + script + "\n globalThis." + reader + "=FC.run; return FC.run(" + args + ")})()";
             raw = await View.ExecuteScriptAsync(expression).WaitAsync(TimeSpan.FromSeconds(20), ct);
-            installed = raw == "null" ? null : thread;
+            installed = generation != navigation || raw == "null" ? null : thread;
         }
-        if (Current != thread || raw.Length > 8000000 || raw == "null") throw new CoverageException("Conversation unavailable");
+        if (generation != navigation || Current != thread || raw.Length > 8000000 || raw == "null") throw new CoverageException("Conversation unavailable");
+        unresponsive = 0;
         return JsonSerializer.Deserialize<T>(raw, json);
     }).Task.Unwrap();
     public async Task<Frame> ObserveAsync(string thread, CancellationToken ct)

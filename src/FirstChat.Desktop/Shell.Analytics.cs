@@ -18,7 +18,8 @@ public sealed partial class Shell
             var a = await Compute(cp, opt.Names);
             if (page != 5 || Chosen()?.Id != cp.Id || body.Children.Count < container + 1) return;
             body.Children.RemoveAt(container);
-            Add(T(Label(cp.Thread) + "    ·    " + cp.State, 16, null, true), Note(a.Coverage)); Cards(cp);
+            Add(T(Label(cp.Thread) + "    ·    " + StateLabel(cp.State), 16, null, true), Note(a.Coverage)); Cards(cp);
+            Add(Note($"{L("IDs awaiting confirmation", "আইডি যাচাই বাকি")} {cp.PendingCount}   ·   {L("Media corrections", "মিডিয়ার সংশোধন")} {cp.Corrections}   ·   {L("Photo items", "ছবি")} {cp.Photos}   ·   {L("Call events", "কল")} {cp.Calls}"));
             if (cp.Total == 0) { Add(Note("Navigation tasks do not produce counts.")); return; }
             var donut = new Canvas { Width = 148, Height = 148, Margin = new(0, 4, 16, 4) };
             Brush[] colors = [Ink("#10A999"), Ink("#588ADC"), Ink("#DF9942")];
@@ -84,13 +85,15 @@ public sealed partial class Shell
     void Reports()
     {
         if (vm.History.Count == 0) { Add(Note(L("No data yet.", "এখনও কোনো ফলাফল নেই।"))); return; }
-        ComboBox Picker() => new() { ItemsSource = vm.History.Select(x => When(x) + "   " + Label(x.Thread) + "   " + x.Mode + "   " + x.Total).ToArray(), SelectedIndex = Math.Max(0, vm.History.FindIndex(x => x.Id == Chosen()?.Id)) };
+        var snapshots = vm.History.ToList();
+        ComboBox Picker() => new() { ItemsSource = snapshots.Select(x => When(x) + "   " + Label(x.Thread) + "   " + x.Mode + "   " + x.Total).ToArray(), SelectedIndex = Math.Max(0, vm.History.FindIndex(x => x.Id == Chosen()?.Id)) };
         var first = Picker(); var second = Picker();
         var anon = new CheckBox { Content = L("Anonymous report", "নামবিহীন রিপোর্ট"), Foreground = Text, IsChecked = true, Margin = new(0, 8, 0, 12) };
         var row = Row();
         foreach (var ext in new[] { "PDF", "HTML", "CSV", "JSON", "XLSX" }) row.Children.Add(B(ext, async () =>
         {
-            var s = vm.History[first.SelectedIndex];
+            if (first.SelectedIndex<0 || vm.Running) { vm.Message=L("Wait for the current task to finish.","চলমান কাজ শেষ হওয়া পর্যন্ত অপেক্ষা করুন।"); Update(); return; }
+            var s = snapshots[first.SelectedIndex];
             var d = new SaveFileDialog { FileName = "FirstChat-" + DateTime.Today.ToString("yyyy-MM-dd") + "." + ext.ToLowerInvariant(), DefaultExt = ext.ToLowerInvariant(), Filter = ext + "|*." + ext.ToLowerInvariant() };
             if (d.ShowDialog() != true) return;
             try
@@ -105,7 +108,13 @@ public sealed partial class Shell
         var diff = T("");
         Section("Compare two scans", "দুটির ফল তুলনা", second, B(L("Compare counts", "তুলনা"), () =>
         {
-            var a = vm.History[first.SelectedIndex]; var b = vm.History[second.SelectedIndex]; diff.Text = $"Δ  {a.Total - b.Total:+#;-#;0}     ·    Sent  {a.Mine - b.Mine:+#;-#;0}     ·    Received  {a.Other - b.Other:+#;-#;0}     ·    Unknown  {a.Unknown - b.Unknown:+#;-#;0}";
+            var a = snapshots[first.SelectedIndex]; var b = snapshots[second.SelectedIndex];
+            if (a.Thread!=b.Thread || a.State!="COMPLETED" || b.State!="COMPLETED")
+            {
+                diff.Text=L("Choose two completed counts for the same conversation.","একই চ্যাটের দুটি সম্পূর্ণ গণনা বাছুন।");
+                return;
+            }
+            diff.Text = $"Δ  {a.Total - b.Total:+#;-#;0}     ·    Sent  {a.Mine - b.Mine:+#;-#;0}     ·    Received  {a.Other - b.Other:+#;-#;0}     ·    Unknown  {a.Unknown - b.Unknown:+#;-#;0}";
         }), diff, Note("Confirm both inputs cover the same conversation and period. A difference does not establish a counting error."));
     }
 }

@@ -59,11 +59,37 @@ public sealed partial class Shell
         }
         catch { vm.Message = "Unable to clear the browser. Close other FirstChat windows and try again."; Update(); }
     }
+    async Task HistoryFile(bool restore)
+    {
+        if (vm.Running || launching) return;
+        FileDialog dialog = restore ? new OpenFileDialog() :
+            new SaveFileDialog { FileName = $"FirstChat-{DateTime.Now:yyyyMMdd-HHmmss}.fchistory" };
+        dialog.Filter = "FirstChat history|*.fchistory";
+        if (dialog.ShowDialog(this) != true) return;
+        if (restore && !Confirm(L("Add missing scans from your own backup? Existing sessions will be preserved.",
+            "নিজের ব্যাকআপ থেকে অনুপস্থিত কাজগুলো ফেরাবেন? বর্তমান ফল অক্ষত থাকবে।"))) return;
+        try
+        {
+            launching = true;
+            layout.IsEnabled = false;
+            string file = dialog.FileName;
+            int count = await Task.Run(() => { using var db = vm.Open(); return restore ? db.RestoreHistory(file) : db.BackupHistory(file); });
+            vm.Refresh();
+            vm.Message = (restore ? L("Scans restored", "ফেরানো কাজ") : L("Scans backed up", "ব্যাকআপ করা কাজ")) + " · " + count;
+        }
+        catch { vm.Message = L("History operation failed. Choose a new filename or a valid backup from this Windows user.", "নতুন ফাইলের নাম বা এই Windows ব্যবহারকারীর সঠিক ব্যাকআপ বাছুন।"); }
+        finally { launching = false; layout.IsEnabled = true; Update(); }
+    }
     void Privacy()
     {
         Section("Privacy on this PC", "এই পিসিতে গোপনীয়তা", Note(L("Conversation routes and checkpoints use Windows data protection. Text logging is off by default. Opt-in logs use Windows protection. The browser maintains its own cache. Reports you export remain on disk.", "চ্যাটের ঠিকানা ও চেকপয়েন্ট Windows সুরক্ষায় থাকে। অনুমতি দিলে Windows সুরক্ষায় বার্তার লেখা রাখা হয়। ব্রাউজারের ক্যাশ ও আপনার রিপোর্ট আলাদা।")),
         Toggle(L("Save participant names for new scans using Windows protection", "নতুন স্ক্যানে সুরক্ষিতভাবে নাম রাখুন"), opt.Names, x => opt.Names = x),
         Note(L("Scan retention at next launch", "পরের বার চালুর সময় সংরক্ষণের মেয়াদ")), Choice(["7 days", "30 days", "90 days", "Keep until removed"], Array.IndexOf(new[] { 7, 30, 90, 0 }, opt.Days), i => opt.Days = new[] { 7, 30, 90, 0 }[i]));
+        Section("History backup", "ইতিহাসের ব্যাকআপ",
+            Note(L("Includes metadata and protected text logs. Keep the file private. Restore on this Windows account. Browser data and settings are excluded.",
+                "মেটাডেটা ও সুরক্ষিত লেখার লগ থাকবে। ফাইলটি ব্যক্তিগত রাখুন। একই Windows অ্যাকাউন্টে ফেরাতে পারবেন। ব্রাউজার ও সেটিংস বাদ থাকবে।")),
+            Row(B(L("Save backup", "ব্যাকআপ রাখুন"), async () => await HistoryFile(false)),
+                B(L("Restore missing scans", "অনুপস্থিত কাজ ফেরান"), async () => await HistoryFile(true))));
         Section("Local controls", "স্থানীয় নিয়ন্ত্রণ", Row(B(L("Clear all history", "ইতিহাস মুছুন"), () =>
         {
             if (vm.Running || launching || !Confirm("Delete all results and checkpoints on this PC?")) return; using var db = vm.Open(); db.Clear(); vm.Refresh(); vm.Last = null; vm.Viewing = null; vm.Message = "History cleared"; Go(10);
@@ -71,7 +97,7 @@ public sealed partial class Shell
     }
     void About()
     {
-        Section("FirstChat Desktop", "ফার্স্টচ্যাট ডেস্কটপ", T("v1.0.0-beta.3   ·   Windows x64   ·   MIT", 16, Accent, true),
+        Section("FirstChat Desktop", "ফার্স্টচ্যাট ডেস্কটপ", T("v1.0.0-beta.4   ·   Windows x64   ·   MIT", 16, Accent, true),
         Note("Md. Arafat Islam   /   arafatislam41"), Note(L("Independent application. Not affiliated with Meta. Use only with permission. The earliest available record may not be the first ever sent.", "এটি Meta-এর পণ্য নয়। অনুমোদিত চ্যাট ব্যবহার করুন। প্রাপ্ত প্রথম বার্তাটি প্রকৃত প্রথম বার্তা নাও হতে পারে।")),
         B(L("Open data folder", "ডেটা ফোল্ডার"), () => External(Paths.Root)));
     }

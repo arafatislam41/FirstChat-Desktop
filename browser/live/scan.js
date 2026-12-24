@@ -66,9 +66,13 @@ export function readBatch(log) {
         label.match(/^(?:Enter,\s*)?Message sent [^\n]*? by ([^:\n]{1,100})(?::|$)/i)?.[1]?.trim() || label.match(/(?:প্রেরক|পাঠিয়েছেন|পাঠিয়েছেন)\s+([^:\n]{1,100})(?::|$)/u)?.[1]?.trim();
       const time = node.querySelector('time[datetime]')?.dateTime || label.split(/ by /i, 1)[0];
       const timestamp = parseTimestampEvidence(time)?.timestamp;
+      // Restrict every attachment check to the current bubble, including links.
+      const own = selector => [...node.querySelectorAll(selector)].filter(
+        n => !n.closest('blockquote,[data-quoted-message],[aria-hidden=true]'));
+      const photos = own('img[alt="Photo" i],img[alt="ছবি"],img[alt^="May be an image" i],a[href*="/photo"] img');
       const links = [
         ...(node.matches?.('a[href]') ? [node] : []),
-        ...Array.from(node.querySelectorAll?.('a[href]') || []),
+        ...own('a[href]'),
       ]
         .filter((a) => !a.closest('[aria-hidden=true]'))
         .map((a) => a.getAttribute('href') || '');
@@ -80,23 +84,13 @@ export function readBatch(log) {
             x,
           ),
       );
-      const type = mediaKind(node, labelled) || (reel
-        ? 'reel'
-        :
-          (link
-            ? 'link'
-            : node.querySelector('video')
-              ? 'video'
-              : [...node.querySelectorAll('audio')].some(n=>!n.closest('blockquote,[data-quoted-message]'))
-                ? 'audio'
-                : node.querySelector('img[alt="Sticker"]')
-                  ? 'sticker'
-                  : node.querySelector(
-                        'img[alt="Photo" i],img[alt="ছবি"],img[alt^="May be an image" i],a[href*="/photo"] img',
-                      )
-                    ? 'photo'
-                    : 'text'));
+      const type = mediaKind(node, labelled) ||
+        (reel ? 'reel' : links.some(h=>/\/posts\//.test(h)) ? 'post' :
+         link ? 'link' : own('video').length ? 'video' :
+         own('audio').length ? 'audio' : own('img[alt="Sticker"]').length ? 'sticker' :
+         photos.length ? 'photo' : 'text');
       return {
+        photoCount: type === 'photo' ? photos.length : 0,
         id: node.getAttribute('data-message-id') || undefined,
         sender:
           node.getAttribute('data-is-self') === 'true' || /^(you|আপনি)$/i.test(sender || '')
@@ -104,7 +98,7 @@ export function readBatch(log) {
             : sender,
         timestamp,
         type,
-        hint:node.hasAttribute?.("data-forwarded")?"forwarded":node.hasAttribute?.("data-edited")?"edited":node.querySelector("blockquote,[data-quoted-message]")?"reply":node.querySelector("a[download]")?"file":links.some(h=>/\/posts\//.test(h))?"post":node.querySelector('img[alt="GIF" i]')?"gif":null,
+        hint:node.hasAttribute?.("data-forwarded")?"forwarded":node.hasAttribute?.("data-edited")?"edited":node.querySelector("blockquote,[data-quoted-message]")?"reply":own("a[download]").length?"file":links.some(h=>/\/posts\//.test(h))?"post":own('img[alt="GIF" i]').length?"gif":null,
         media:node.getAttribute("data-message-id")?null:[type,node.querySelectorAll("img,video,audio").length,links.length].join("-"),
         ...{
           link: { share: {} },

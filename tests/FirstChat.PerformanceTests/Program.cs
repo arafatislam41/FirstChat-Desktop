@@ -1,10 +1,39 @@
 using FirstChat;
 using System.Diagnostics;
 using System.Text.Json;
+if (args is ["--exit-at-checkpoint", var target])
+{
+    await Scenarios.CrashProbe(target,true);
+    throw new InvalidOperationException("Child did not stop at the checkpoint");
+}
+if (args is ["--crash-test"])
+{
+    var scratch = Directory.CreateTempSubdirectory("fc-interrupt-");
+    try
+    {
+        var file = Path.Combine(scratch.FullName,"test.db");
+        var command = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute=false, CreateNoWindow=true };
+        if (Path.GetFileNameWithoutExtension(command.FileName).Equals("dotnet",StringComparison.OrdinalIgnoreCase))
+            command.ArgumentList.Add(typeof(Scenarios).Assembly.Location);
+        command.ArgumentList.Add("--exit-at-checkpoint");
+        command.ArgumentList.Add(file);
+        using var child = Process.Start(command)!;
+        if (!child.WaitForExit(30000) || child.ExitCode!=75) throw new Exception("No abrupt exit");
+        await Scenarios.CrashProbe(file,false);
+        Console.WriteLine("PASS abrupt exit, WAL reopen, pending ID recovered");
+    }
+    finally { scratch.Delete(true); }
+    return;
+}
 var n = int.Parse(args[0]);
 var dir = Directory.CreateTempSubdirectory("fcbench-");
 try
 {
+    if (args.Length > 1 && args[1] == "--scenarios")
+    {
+        await Scenarios.Run(n, Path.Combine(dir.FullName, "cases.db"));
+        return;
+    }
     using var proc = Process.GetCurrentProcess();
     var cpu = proc.TotalProcessorTime;
     var watch = Stopwatch.StartNew();

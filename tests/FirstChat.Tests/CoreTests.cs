@@ -613,4 +613,219 @@ public class CoreTests : IDisposable
         Assert.Throws<InvalidDataException>(() => Importer.Analyze([file], store, "", false, _ => { }, default));
         Assert.Empty(store.Recent());
     }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    public async Task TransientInteriorMessageSurvivesReopen(int index)
+    {
+        var all = F(0, 10, true, true, true);
+        var partial = all with { Rows = all.Rows.Where((_, i) => i != index).ToArray() };
+        Checkpoint cp;
+        using (var db = new Store(Db))
+        {
+            cp = await new Counter(new Fake(partial, partial, partial, all, partial), db, Fast(), _=>{}).Run(Checkpoint.New(T), false, default);
+            Assert.NotEqual("COMPLETED", cp.State);
+            Assert.Equal(9, cp.Total);
+        }
+        using var reopened = new Store(Db);
+        var retry = await new Counter(new Fake(partial), reopened, Fast(), _=>{}).Run(reopened.Read(cp.Id)!, false, default);
+        Assert.NotEqual("COMPLETED", retry.State);
+        var recovered = await new Counter(new Fake(all), reopened, Fast(), _=>{}).Run(reopened.Read(cp.Id)!, false, default);
+        Assert.Equal("COMPLETED", recovered.State);
+        Assert.Equal(10, recovered.Total);
+        Assert.Equal(1, recovered.Recovered);
+    }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DuplicatePlayerOrderDoesNotChangeClassification(bool reverse)
+    {
+        using var db = new Store(Db);
+        var v = M(1) with { Kind = "voice" };
+        var frame = F(0,3,true,true,true) with { Rows = [M(0), reverse ? v : M(1), reverse ? M(1) : v, M(2)] };
+        var cp = await new Counter(new Fake(frame),db,Fast(),_=>{}).Run(Checkpoint.New(T),false,default);
+        Assert.Equal(3, cp.Total);
+        Assert.Equal(1, cp.Voices);
+    }
+    [Fact]
+    public async Task LateSharesAreClassifiedWithoutIncreasingMessageCount()
+    {
+        using var db = new Store(Db);
+        var f = F(0,10,true,true,true);
+        var g = F(0,10,true,true,true);
+        g.Rows[3] = M(3) with { Kind="reel" };
+        g.Rows[4] = M(4) with { Kind="photo" };
+        g.Rows[5] = M(5) with { Kind="link" };
+        var cp = await new Counter(new Fake(f,f,f,g),db,Fast(),_=>{}).Run(Checkpoint.New(T),false,default);
+        Assert.Equal("COMPLETED", cp.State);
+        Assert.Equal(10, cp.Total);
+        Assert.Equal(3, cp.Shares);
+        Assert.Equal(1, Analytics.Compute(db, cp, false).Types["reel"]);
+    }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ImportHonoursTextChoice(bool enabled)
+    {
+        using var db = new Store(Db) { LogText = enabled };
+        var file = Path.Combine(folder, "message_1.json");
+        File.WriteAllText(file, """{"thread_path":"demo","messages":[{"id":"1","sender_name":"You","content":"নমুনা"},{"id":"1","sender_name":"You","content":"নমুনা"}]}""");
+        var cp = Importer.Analyze([file],db,"You",false,_=>{},default);
+        Assert.Equal(1, cp.Total);
+        if (enabled) Assert.Equal("নমুনা",Assert.Single(db.Messages(cp.Id)));
+        else Assert.Empty(db.Messages(cp.Id));
+    }
+
+    [Fact]
+    public void HistoryBackupRestoresMissingSessionsOnly()
+    {
+        string backup = Path.Combine(folder,"test.fchistory");
+        using var source = new Store(Db) {LogText=true};
+        source.Setting("selected", T);
+        var a = source.Commit(Checkpoint.New(T),Rows(0,5),[]);
+        Assert.Equal(1,source.BackupHistory(backup));
+        Assert.Throws<IOException>(()=>source.BackupHistory(backup));
+        using var target = new Store(Path.Combine(folder,"other.db"));
+        Assert.Equal(1,target.RestoreHistory(backup));
+        Assert.Null(target.Setting("selected"));
+        Assert.Equal(5,target.Messages(a.Id).Length);
+        var b=target.Commit(target.Read(a.Id)!,Rows(5,3),[]);
+        Assert.Equal(0,target.RestoreHistory(backup));
+        Assert.Equal(8,target.Read(a.Id)!.Total);
+        Assert.Throws<InvalidOperationException>(()=>target.Save(a));
+        target.Forget(b.Id);
+        Assert.Throws<InvalidOperationException>(()=>target.Save(b));
+    }
+    [Fact]
+    public void RejectStaleClassificationWithTheSameTotal()
+    {
+        using var db=new Store(Db);
+        var early=db.Commit(Checkpoint.New(T),Rows(0,4),[]);
+        var corrected=db.ConfirmMedia(early,M(2) with {Kind="voice"})!;
+        Assert.Throws<InvalidOperationException>(()=>db.Save(early));
+        Assert.True(db.MatchesTotals(corrected));
+    }
+    [Fact]
+    public async Task PendingEvidenceIsExcludedFromReports()
+    {
+        using var db = new Store(Db);
+        var full=F(0,8,true,true,true);
+        var early=full with {Rows=full.Rows.Where((_,i)=>i!=4).ToArray()};
+        using var stop=new CancellationTokenSource();
+        var c=await new Counter(new Fake(early,early,early,full),db,Fast(),p=>{
+            if(p.Session.PendingCount>0)stop.Cancel();
+        }).Run(Checkpoint.New(T),false,stop.Token);
+        Assert.Equal(1,db.Read(c.Id)!.PendingCount);
+        var report=Analytics.Compute(db,c,false);
+        Assert.Null(report.Summary.Pending);
+        Assert.Null(report.Summary.PendingProof);
+        Assert.DoesNotContain(M(4).Key,System.Text.Json.JsonSerializer.Serialize(report));
+    }
+    [Fact]
+    public void ImportDuplicateMediaAndAlbum()
+    {
+        using var db = new Store(Db);
+        var file = Path.Combine(folder, "message_1.json");
+        File.WriteAllText(file, """{"thread_path":"demo","messages":[{"id":"1","sender_name":"You","content":"sample"},{"id":"1","sender_name":"You","audio_files":[{}]},{"id":"2","sender_name":"You","photos":[{},{},{},{},{}]}]}""");
+        var cp=Importer.Analyze([file],db,"You",false,_=>{},default);
+        Assert.Equal(2,cp.Total);
+        Assert.Equal(1,cp.Voices);
+        Assert.Equal(5,cp.Photos);
+        Assert.Equal(1,cp.Shares);
+        Assert.True(db.MatchesTotals(cp));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ObserveRemovedBetweenPolls(bool reappears)
+    {
+        using var db = new Store(Db);
+        var f=F(0,8,true,true,true);
+        var shortFrame=f with { Rows=f.Rows.Where((_,i)=>i!=4).ToArray() };
+        var witness=shortFrame with { Transient=[["id3","id4","id5"]] };
+        var cp=await new Counter(new Fake(shortFrame,shortFrame,shortFrame,witness,reappears?f:shortFrame),db,Fast(),_=>{}).Run(Checkpoint.New(T),false,default);
+        Assert.Equal(reappears?"COMPLETED":"STALLED",cp.State);
+        Assert.Equal(reappears?8:7,cp.Total);
+        Assert.Equal(reappears?0:1,cp.PendingCount);
+    }
+    [Fact]
+    public async Task LegacyCheckpointAndUnknownAuthorAreVisible()
+    {
+        using var db=new Store(Db);
+        var old = db.Commit(Checkpoint.New(T) with { Protocol=0 },Rows(0,4),[]);
+        Assert.Contains("Older",Analytics.Compute(db,old,false).Coverage);
+        var f=F(0,5,true,true,true);
+        f.Rows[1]=M(1) with { Sender=null };
+        var cp=await new Counter(new Fake(f),db,Fast(),_=>{}).Run(Checkpoint.New(T),false,default);
+        Assert.Equal(1,cp.Unknown);
+        Assert.Contains("unknown",Analytics.Compute(db,cp,false).Coverage);
+    }
+
+    [Fact]
+    public void ConflictingMediaBatchRollsBack()
+    {
+        using var db = new Store(Db);
+        var cp = db.Commit(Checkpoint.New(T),Rows(0,4),[]);
+        Assert.Null(db.ConfirmBatch(cp,[M(0) with {Kind="photo"},M(1) with {Kind="voice",Mine=true}]));
+        Assert.Equal(0,db.Read(cp.Id)!.Corrections);
+        Assert.True(db.MatchesTotals(cp));
+    }
+    [Fact]
+    public async Task DisappearingIdDuringPlayerUpdatePreventsCompletion()
+    {
+        using var db = new Store(Db);
+        var shortFrame=F(0,6,true,true,true);
+        var changed=shortFrame with {Rows=[M(0),M(1) with {Kind="voice"},M(9),..Rows(2,4)]};
+        var cp=await new Counter(new Fake(shortFrame,shortFrame,shortFrame,changed,shortFrame),db,Fast(),_=>{}).Run(Checkpoint.New(T),false,default);
+        Assert.Equal("STALLED",cp.State);
+        Assert.Equal(6,cp.Total);
+        Assert.Equal(1,cp.PendingCount);
+    }
+    [Fact]
+    public void DiskLimitDoesNotAdvanceCheckpoint()
+    {
+        Checkpoint saved;
+        using (var db = new Store(Db))
+        {
+            saved=db.Commit(Checkpoint.New(T),Rows(0,10),[]);
+            // Limit only this synthetic connection. Never fill the host disk.
+            var field=typeof(Store).GetField("db",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+            using var limit=((SqliteConnection)field.GetValue(db)!).CreateCommand();
+            limit.CommandText="PRAGMA max_page_count=1";
+            limit.ExecuteScalar();
+            var error=Assert.Throws<SqliteException>(()=>db.Commit(saved,Rows(10,2000),[]));
+            Assert.Equal(13,error.SqliteErrorCode);
+        }
+        using var restored=new Store(Db);
+        Assert.Equal(saved.Total,restored.Read(saved.Id)!.Total);
+        Assert.True(restored.MatchesTotals(saved));
+    }
+    [Fact]
+    public void FailedRestoreNeverPartiallyImportsHistory()
+    {
+        var path=Path.Combine(folder,"invalid.fchistory");
+        using(var db=new Store(path))
+        {
+            db.Commit(Checkpoint.New(T),Rows(0,10),[]);
+            db.Commit(Checkpoint.New(T),Rows(0,4),[]);
+        }
+        using(var conn=new SqliteConnection("Pooling=False;Data Source="+path))
+        {
+            conn.Open();
+            using var cmd=conn.CreateCommand();
+            cmd.CommandText="DELETE FROM records WHERE session=(SELECT id FROM sessions LIMIT 1)";
+            cmd.ExecuteNonQuery();
+        }
+        using var target=new Store(Db);
+        Assert.Throws<InvalidDataException>(()=>target.RestoreHistory(path));
+        Assert.Empty(target.Recent());
+    }
 }
