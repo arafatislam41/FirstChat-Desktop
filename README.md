@@ -24,7 +24,7 @@
 FirstChat Desktop counts individual messages in a conversation you select. Compare sender totals, explore activity by date and save a report on your PC. The app uses its own browser profile and works independently of the Chrome extension.
 
 > [!IMPORTANT]
-> **Beta for personal analysis.** Local tests passed for counting, tray operation and exports. Only part of a live conversation was checked. Search stalled in Beta 1. Check coverage before relying on totals or dates. The Windows binaries are unsigned.
+> **Beta for personal analysis.** Local tests passed for counting, tray operation and exports. A live scan resumed, then stopped at an unresolved gap. Full counts remain unverified. Search stalled in Beta 1. Check coverage before relying on totals or dates. The Windows binaries are unsigned.
 
 ![Dashboard with synthetic data](assets/dashboard.png)
 
@@ -39,7 +39,7 @@ FirstChat Desktop counts individual messages in a conversation you select. Compa
 
 ## What happens when a scan is interrupted?
 
-| During a full count | Beta 2 behavior |
+| During a full count | Beta 3 behavior |
 | --- | --- |
 | A new message arrives | The scan keeps its original cutoff. Choose **Update new messages** after completion to include later arrivals. |
 | A recognized call dialog appears | The app waits without scrolling or increasing the count. Call records are separate from messages. |
@@ -76,14 +76,16 @@ Use only conversations you have permission to process. Sign in on the provider p
 
 | Test | Result |
 | --- | --- |
-| Local beta 3 suite | 71 passed, 0 failed |
+| Local beta 3 suite | 79 passed, 0 failed |
 | Delayed rows | All nine positions tested returned 10 of 10, including both voice messages |
 | Repeated interruption fixture | 1,000 messages, five jumps and calls, no duplicate count |
-| Beta 2 portable WebView2 test | Voice players, call dialog, quoted audio, count and report export passed |
+| Beta 3 portable WebView2 test | Voice players, call dialog, quoted audio, count and report export passed |
 | Beta 1 synthetic storage benchmark | Up to 1,100,000 records, no detected count or sender mismatch |
 | Beta 1 hidden WebView2 fixture | 70,980 of 70,980 records in 30 minutes |
 | Beta 1 Windows 11 x64 packaging | Setup, reinstall, uninstall and portable launch passed |
 | Beta 1 live Messenger | Partial background count and pause/resume verified. Full accuracy remains unverified. |
+
+A local WebView2 replay counted 1,000 records in **48.0 seconds** with adaptive settling and **140.7 seconds** with fixed base delays. Each run observed 500 self sends. Actual Messenger loading and recovery may take much longer.
 
 These benchmarks exclude live network delays. All screenshots use synthetic records. [Test methods](docs/TESTING.md) · [Raw benchmark data](docs/performance.json) · [Roadmap](ROADMAP.md)
 

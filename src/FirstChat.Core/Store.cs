@@ -161,11 +161,30 @@ public sealed class Store : IDisposable
         tx.Commit();
         return seed;
     }
-    public bool MatchesRole(string id, Item row, bool hybrid = true)
+    // A player that finishes rendering may clarify the type of an already
+    // counted message. An event or sender change cannot use this path.
+    public Checkpoint? ConfirmVoice(Checkpoint cp, Item row)
+    {
+        if (!row.Stable || row.Kind != "voice" || row.Role == 0) return null;
+        using var tx = db.BeginTransaction();
+        active = tx;
+        CheckProgress(Read(cp.Id), cp);
+        using var c = Cmd("UPDATE records SET kind='voice' WHERE session=$p0 AND mid=$p1 AND role=$p2 AND event=0 AND kind IN ('text','audio','attachment','unknown')", cp.Id, row.Key, row.Role);
+        if (c.ExecuteNonQuery() != 1) return null;
+        var updated = Write(cp with { Voices = cp.Voices + 1 });
+        tx.Commit();
+        return updated;
+    }
+    public string? Disagreement(string id, Item row, bool hybrid)
     {
         using var c = Cmd("SELECT role,event,kind FROM records WHERE session=$p0 AND mid=$p1", id, row.Key);
         using var r = c.ExecuteReader();
-        return r.Read() && r.GetInt32(0) == row.Role && (!hybrid || row.Role != 0) && r.GetBoolean(1) == row.Event && (hybrid || row.Kind != "voice" || r.GetString(2) == "voice");
+        if (!r.Read()) return "missing ID";
+        if (r.GetBoolean(1) != row.Event) return "event classification";
+        if (r.GetInt32(0) != row.Role || hybrid && row.Role == 0)
+            return row.Role == 0 ? "sender unavailable" : r.GetInt32(0) == 0 ? "new sender evidence" : "conflicting sender";
+        if (!hybrid && row.Kind == "voice" && r.GetString(2) != "voice") return "voice classification";
+        return null;
     }
     long Known(string id, string[] keys)
     {

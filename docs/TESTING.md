@@ -2,11 +2,15 @@
 
 ## Beta 3 · Local verification
 
-All 71 .NET tests passed. A regression fixture starts with a 10-message window missing one of the first nine records, then delivers the complete window after the third observation. Beta 2 incorrectly reported 9 as complete in six cases. Beta 3 counted all 10 in each case. The newest slot is deliberately excluded because it defines the initial cutoff. Other tests cover role conflicts, stale saves, hint rejection, hybrid mismatches, DPAPI journal rollback and deletion.
+All 79 .NET tests passed. A regression fixture starts with a 10-message window missing one of the first nine records, then delivers the complete window after the third observation. Beta 2 incorrectly reported 9 as complete in six cases. Beta 3 counted all 10 in each case. The newest slot is deliberately excluded because it defines the initial cutoff. Other tests cover role conflicts, stale saves, hint rejection, hybrid mismatches, DPAPI journal rollback and deletion.
 
 Run `dotnet run --project tests/FirstChat.Replay -c Release` from the repository root on Windows. It uses an isolated WebView2 profile, a 40-row DOM and 10-row steps over 1,000 synthetic messages, with the replay adapter controlling the scroll boundaries. One development run measured 47.757 seconds with adaptive settling and 140.857 seconds with fixed 600 ms base delays. Both returned 1,000 messages, 500 self sends. This measures a deterministic local replay without network delays. Do not extrapolate it to live throughput.
 
 The 1,100,000-record storage benchmark took 152.841 seconds, 122.265 CPU seconds and 73,105,408 bytes peak working set on this run. All 11,000 injected duplicate IDs were skipped. No missing or misattributed records were detected. Earlier beta timing was 144.717 seconds. The measurements were made under different concurrent loads.
+
+A second replay returned 1,000 messages in each configuration, with 47.995 seconds adaptive and 140.732 seconds fixed. The packaged application test covers bounded position hints, voice and call separation, text capture controls, hybrid matching, an immutable source, subsequent message catch-up and local report formats. Clean Windows CI exercises setup, same-version reinstall, removal and ZIP extraction. It does not upgrade the user's own installed copy.
+
+In a consented live conversation, a development build preserved partial progress through interruption. Recovery successfully crossed previously counted regions and recognized a late voice player. A later window exposed previously unseen IDs without trustworthy coverage and the session stalled. The test did not establish ground truth. No private messages or conversation-specific metrics are included.
 
 ## Beta 2 · Local synthetic verification
 

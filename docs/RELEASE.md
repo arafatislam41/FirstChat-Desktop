@@ -20,7 +20,11 @@ History shows the oldest dated message available. The actual resume boundary use
 
 ## Verification
 
-All 71 local tests passed. A synthetic thread with five interruptions finished at 1,000 of 1,000 messages with no duplicate count. The extracted portable app passed synthetic WebView2, export and navigation checks. Live calls and an in-place installer upgrade from Beta 1 have not been verified.
+All 79 local tests passed. A synthetic thread with five interruptions finished at 1,000 of 1,000 messages with no duplicate count. The extracted portable app passed synthetic WebView2, export and navigation checks. Live calls and an in-place installer upgrade over an earlier beta have not been verified.
+
+## Recovery in practice
+
+The app can traverse windows of previously verified records while keeping the count fixed. Near recent checkpoints, it uses smaller steps. A voice player that appears late for a known sender and stable ID can correct the type without adding to the total. An unresolved identity gap or conflicting sender still stops the task. A live test demonstrated both successful recovery and a later unresolved gap. Never add two partial results.
 
 ## Known limitations
 

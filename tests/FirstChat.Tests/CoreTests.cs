@@ -410,7 +410,7 @@ public class CoreTests : IDisposable
 
     [Theory]
     [InlineData("missed-call")]
-    [InlineData("voice")]
+    [InlineData("video-call")]
     public async Task ChangedTypeCannotSilentlyComplete(string kind)
     {
         using var db = new Store(Db);
@@ -419,6 +419,91 @@ public class CoreTests : IDisposable
         final.Rows[3] = M(3) with { Kind = kind };
         var result = await new Counter(new Fake(early, early, early, final), db, Fast(), _ => { }).Run(Checkpoint.New(T), false, default);
         Assert.Equal("STALLED", result.State);
+    }
+    [Fact]
+    public async Task RecoveryCrossesOnlyKnownDisjointWindows()
+    {
+        using var db = new Store(Db);
+        var end = F(20, 6, true);
+        var cp = db.Commit(Checkpoint.New(T), Rows(3, 23), Rows(3, 6).Select(x => x.Key).ToArray(), latest: end.Rows.Select(x => x.Key).ToArray());
+        var fake = new Fake(end, end, end, F(11, 6), F(0, 8, false, true, true));
+        var result = await new Counter(fake, db, Fast(), p =>
+        {
+            if (p.Detail.StartsWith("Crossing")) Assert.Equal(23, p.Session.Total);
+        }).Run(cp, false, default);
+        Assert.Equal("COMPLETED", result.State);
+        Assert.Equal(26, result.Total);
+    }
+
+    [Fact]
+    public async Task ConfirmedVoiceChangesTypeWithoutChangingTheTotal()
+    {
+        using var db = new Store(Db);
+        var early = F(0, 10, true, true, true);
+        var full = F(0, 10, true, true, true);
+        full.Rows[4] = M(4) with { Kind = "voice" };
+        var result = await new Counter(new Fake(early, early, early, full), db, Fast(), _ => { }).Run(Checkpoint.New(T), false, default);
+        Assert.Equal("COMPLETED", result.State);
+        Assert.Equal(10, result.Total);
+        Assert.Equal(1, result.Voices);
+        Assert.Equal(1, Analytics.Compute(db, result, false).Types["voice"]);
+        Assert.Null(db.ConfirmVoice(result, full.Rows[4]));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResumeChecksVoiceAndRejectsWrongSender(bool senderChanged)
+    {
+        using var db = new Store(Db);
+        var start = F(0, 8, true, true, true);
+        var keys = start.Rows.Select(r => r.Key).ToArray();
+        var saved = db.Commit(Checkpoint.New(T), start.Rows, keys, latest: keys);
+        start.Rows[4] = M(4) with { Kind = "voice", Mine = !senderChanged, Sender = senderChanged ? "Other" : "You" };
+        var cp = await new Counter(new Fake(start), db, Fast(), _ => { }).Run(saved, false, default);
+        Assert.Equal(senderChanged ? "STALLED" : "COMPLETED", cp.State);
+        Assert.Equal(senderChanged ? 0 : 1, cp.Voices);
+        Assert.Equal(8, cp.Total);
+    }
+    [Fact]
+    public async Task TransientNavigationWindowDoesNotReplaceSavedCutoff()
+    {
+        using var db = new Store(Db);
+        var end = F(3, 8, true);
+        var keys = end.Rows.Select(x => x.Key).ToArray();
+        var saved = db.Commit(Checkpoint.New(T), end.Rows, keys, latest: keys);
+        var fake = new Fake(F(80, 10, true), end, end, end, end, F(0, 8, false, true, true));
+        var cp = await new Counter(fake, db, Fast(), _ => { }).Run(saved, false, default);
+        Assert.Equal("COMPLETED", cp.State);
+        Assert.Equal(11, cp.Total);
+        Assert.Equal(keys, cp.Latest);
+        Assert.False(db.Has(cp.Id, M(89).Key));
+    }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LostEdgeRequiresEveryUnseenId(bool different)
+    {
+        using var db = new Store(Db);
+        var end = F(7, 5, true);
+        var saved = db.Commit(Checkpoint.New(T), Rows(4, 8), Rows(4, 6).Select(x => x.Key).ToArray(), latest: end.Rows.Select(x => x.Key).ToArray());
+        var partly = F(3, 7) with { Rows = [M(different ? 24 : 3), M(5), M(6), M(7), M(8), M(9)] };
+        var fake = new Fake(end, end, end, partly, F(0, 10, false, true, true));
+        var cp = await new Counter(fake, db, Fast(), _ => { }).Run(saved, false, default);
+        Assert.Equal(different ? "STALLED" : "COMPLETED", cp.State);
+        Assert.Equal(different ? 8 : 12, cp.Total);
+    }
+    [Fact]
+    public async Task RetainUnseenIdAcrossARecycledWindow()
+    {
+        using var db = new Store(Db);
+        var end = F(7, 5, true);
+        var saved = db.Commit(Checkpoint.New(T), Rows(4, 8), Rows(4, 6).Select(x => x.Key).ToArray(), latest: end.Rows.Select(x => x.Key).ToArray());
+        var partly = F(3, 7) with { Rows = [M(3), M(5), M(6), M(7), M(8), M(9)] };
+        var fake = new Fake(end, end, end, partly, F(5, 5), F(0, 10, false, true, true));
+        var cp = await new Counter(fake, db, Fast(), _ => { }).Run(saved, false, default);
+        Assert.Equal("COMPLETED", cp.State);
+        Assert.Equal(12, cp.Total);
     }
     [Fact]
     public async Task LateRowsAtEveryPosition()

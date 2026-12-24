@@ -2349,6 +2349,7 @@ var FC = (() => {
         return true;
       }
       if (q.action === "latest") box.scrollTop = end;
+      if (q.action === "careful") box.scrollTop = Math.max(top, box.scrollTop - Math.max(1, box.clientHeight * 0.16));
       if (q.action === "older") box.scrollTop = Math.max(top, box.scrollTop - Math.max(1, box.clientHeight * (performance.now() - last < 250 ? 0.32 : 0.55)));
       if (q.action === "backtrack") box.scrollTop = Math.min(end, box.scrollTop + Math.max(1, box.clientHeight * 0.27));
       return true;

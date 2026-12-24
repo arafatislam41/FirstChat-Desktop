@@ -58,6 +58,7 @@ export function run(q){
      return true
    }
    if(q.action==='latest')box.scrollTop=end
+   if(q.action==='careful')box.scrollTop=Math.max(top,box.scrollTop-Math.max(1,box.clientHeight*.16))
    if(q.action==='older')box.scrollTop=Math.max(top,box.scrollTop-Math.max(1,box.clientHeight*(performance.now()-last<250?.32:.55)))
    if(q.action==='backtrack')box.scrollTop=Math.min(end,box.scrollTop+Math.max(1,box.clientHeight*.27))
    return true

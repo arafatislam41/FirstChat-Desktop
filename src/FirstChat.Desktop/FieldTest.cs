@@ -9,6 +9,14 @@ internal static class FieldTest{
  try{
  var vm=new Coordinator();vm.Settings.Names=false;var selected=vm.Selected;
  if(string.IsNullOrEmpty(selected)||Token.Thread(selected)!=selected){Log("No explicit selection");return;}
+ string? resumeId=null;
+ if(args.Contains("--resume-selected")){
+ var matches=vm.History.Where(x=>x.Mode=="Count"&&x.Thread==selected&&(x.State=="CANCELLED" || x.State=="STALLED") &&
+ args.Contains("--total="+x.Total)&&Enumerable.Range(-5,11).Any(d=>args.Contains("--saved="+(x.Updated+d)))).ToList();
+ if(matches.Count!=1){Log("No matching stopped checkpoint");return;}
+ if(!args.Contains("--fresh-control")) resumeId=matches.Single().Id;
+ Log("Verified stopped checkpoint and selected conversation");
+ }
  window.Busy=true;window.Show();await window.Start(false);
  var host=window.Host;
  if(!host.Ready){Log("WebView2 unavailable");return;}
@@ -43,7 +51,10 @@ internal static class FieldTest{
  Log("Find result "+(await find)?.State);return;
  }
  if(!args.Contains("--count"))return;
- var task=vm.Run(new(selected,"Count"),host,null,"");
+ string lastDetail="";
+ vm.PropertyChanged+=(_,e)=>{if(e.PropertyName=="Message"&&vm.Message!=lastDetail){lastDetail=vm.Message;
+ if(lastDetail.StartsWith("STALLED")||lastDetail.StartsWith("RECOVERING"))Log(lastDetail);}};
+ var task=vm.Run(new(selected,"Count",resumeId),host,null,"");
  var time=Stopwatch.StartNew();int step=0;
  while(!task.IsCompleted){
  await Task.Delay(3000);step++;
@@ -53,8 +64,8 @@ internal static class FieldTest{
  """));Log($"pos={f.Position} height={f.Height} top={f.Top} bottom={f.Bottom} mounted={f.Rows.Length} reverse={f.Reverse}");}
  if(step==4)vm.Pause(true);if(step==6)vm.Pause(false);
  var cp=vm.Last;
- if(step<=8||step%10==0)Log($"Run {cp?.State} paused={vm.Paused} records={cp?.Total} balanced={cp?.Balanced} unknown={cp?.Unknown} dup={cp?.Duplicates} MB={Process.GetCurrentProcess().WorkingSet64/1048576}");
- if(time.Elapsed.TotalMinutes>120||File.Exists(Path.Combine(AppContext.BaseDirectory,"stop.test")))vm.Cancel();
+ if(step<=8||step%10==0)Log($"Run {cp?.State} paused={vm.Paused} records={cp?.Total} balanced={cp?.Balanced} unknown={cp?.Unknown} gaps={cp?.Gaps} recovered={cp?.Recovered} dup={cp?.Duplicates} MB={Process.GetCurrentProcess().WorkingSet64/1048576}");
+ if(time.Elapsed.TotalMinutes>(args.Contains("--fresh-control")?40:120)||File.Exists(Path.Combine(AppContext.BaseDirectory,"stop.test")))vm.Cancel();
  }
  var result=await task;
  Log($"Final {result?.State} count={result?.Total} balanced={result?.Balanced}");

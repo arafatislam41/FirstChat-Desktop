@@ -17,7 +17,12 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
         bool inSaved = false;
         var priorRoles = new Dictionary<string, (int Role, bool Event, string Kind)>();
         string? roleMismatch = null;
+        int mismatchReads = 0, conflictBudget = 0;
         string? snapshotTip = null;
+        int knownSkips = 0;
+        int seekRetry = 0;
+        bool nearAnchor = false;
+        string[]? unresolved = null;
         bool triedHint = false;
         double lastPosition = double.NaN, lastHeight = 0;
         var additions = new List<Item>();
@@ -83,7 +88,18 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                         // Freeze at the first reliable bottom even if the chat keeps receiving messages.
                         snapshotTip ??= keys[^1];
                         int tip = Array.IndexOf(keys, snapshotTip);
-                        if (tip < 0) return Finish(Stage.STALLED, "Initial message no longer visible.");
+                        if (tip < 0)
+                        {
+                            // On resume this is only a navigation snapshot. The
+                            // original saved cutoff and counter must remain fixed.
+                            if (!seeking || ++idle > 60) return Finish(Stage.STALLED, "Initial message no longer visible.");
+                            snapshotTip = null;
+                            signature = "";
+                            stable = 0;
+                            Report(Stage.RECOVERING, "Waiting for the original conversation to render");
+                            await control.Wait(control.Interval, ct);
+                            continue;
+                        }
                         keys = keys[..(tip + 1)];
                         rows = rows[..(tip + 1)];
                         var value = Token.Hash(string.Join('|', rows.Select(x => x.Key + x.Role + x.Kind)));
@@ -112,15 +128,33 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                         (prior.Role != x.Role || prior.Event != x.Event || (prior.Kind != "voice" && x.Kind == "voice")));
                     if (conflict >= 0)
                     {
-                        string key = keys[conflict];
-                        if (roleMismatch != null)
-                            return Finish(Stage.STALLED, "A saved message changed type or sender. Recount required.");
-                        roleMismatch = key;
+                        var row = rows[conflict];
+                        var prior = priorRoles[row.Key];
+                        string proof = row.Key + row.Role + row.Kind;
+                        if (++conflictBudget > 12) return Finish(Stage.STALLED, "Unstable message evidence");
+                        if (roleMismatch != proof) mismatchReads = 0;
+                        roleMismatch = proof;
+                        if (++mismatchReads >= 3)
+                        {
+                            if (row.Kind == "voice" && prior.Role == row.Role && !prior.Event &&
+                                store.ConfirmVoice(cp, row) is { } fixedVoice)
+                            {
+                                cp = fixedVoice;
+                                priorRoles[row.Key] = (row.Role, false, "voice");
+                                roleMismatch = null;
+                                continue;
+                            }
+                            string reason = prior.Role != row.Role ? "Changed sender role" :
+                                prior.Event != row.Event ? "Changed message/event classification" : "Conflicting media type";
+                            return Finish(Stage.STALLED, reason + ". Saved the last count for review.");
+                        }
                         stable = 0;
-                        await control.Wait(control.Interval, ct);
+                        Report(Stage.RECOVERING, "Rechecking delayed sender or player");
+                        await control.Wait(Math.Max(600, control.Interval), ct);
                         continue;
                     }
                     roleMismatch = null;
+                    conflictBudget = 0;
                 }
                 var match = MessageIdentityEngine.Align(before, keys);
                 if (!incremental && !seeking && match.Gap &&
@@ -151,6 +185,30 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     continue;
                 }
                 pendingRepair = null;
+                // Virtualization can replace a complete viewport on a recovery walk.
+                // It is safe to navigate across verified IDs without advancing the
+                // committed edge. Only the original ordered anchor can resume writes.
+                if (match.Gap && seeking && cp.Previous.Length > 0 && keys.Length >= 2)
+                {
+                    int edge = Array.IndexOf(keys, cp.Previous[0]);
+                    if (unresolved == null && edge < 0 && store.AllKnown(cp.Id, keys) && ++knownSkips <= 64)
+                    {
+                        seeking = inSaved = true;
+                        anchor = cp.Previous;
+                        before = keys;
+                        stable = gaps = 0;
+                        Report(Stage.RECOVERING, "Crossing previously verified messages");
+                        if (!f.Top) await adapter.MoveAsync(thread, nearAnchor && adapter is IPositionHint ? "careful" : "older", ct);
+                        await control.Wait(control.Interval, ct);
+                        continue;
+                    }
+                    if (seeking && edge >= 0 && keys.Length - edge >= Math.Min(3, anchor.Length) &&
+                        keys.Skip(edge).Take(Math.Min(3, anchor.Length)).SequenceEqual(anchor.Take(3)))
+                    {
+                        // Require the full saved-segment checks below as on a fresh resume.
+                        match = MessageIdentityEngine.Align([], keys);
+                    }
+                }
                 if (match.Gap || match.Uncertain)
                 {
                     stable = 0;
@@ -202,6 +260,11 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                         int newest = Array.IndexOf(keys, cp.Latest.LastOrDefault() ?? "");
                         int high = newest >= 0 ? newest : keys.Length - 1;
                         int low = Math.Max(0, at);
+                        if (!nearAnchor && cp.Anchors != null)
+                        {
+                            var visibleKeys = keys.ToHashSet();
+                            nearAnchor = cp.Anchors.Any(h => h.Length >= 2 && h.All(visibleKeys.Contains));
+                        }
                         if (!inSaved && newest < 0)
                         {
                             foreach (var checkpoint in cp.Anchors ?? [])
@@ -213,7 +276,30 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                         }
                         inSaved |= newest >= 0;
                         if (inSaved && (low > high || !store.AllKnown(cp.Id, keys[low..(high + 1)])))
-                            return Finish(Stage.STALLED, "Unverified message inside saved history");
+                        {
+                            // An older page may have displaced the anchor before the
+                            // viewport settled. Retain every unseen key until proven.
+                            if (at >= 0 || ++seekRetry > 4) return Finish(Stage.STALLED, "Unverified message inside saved history");
+                            unresolved = (unresolved ?? []).Concat(keys.Where(k => !store.Has(cp.Id, k))).Distinct().ToArray();
+                            Report(Stage.RECOVERING, "Reacquiring displaced edge");
+                            if (seekRetry >= 2) await adapter.MoveAsync(thread, "backtrack", ct);
+                            await control.Wait(control.Interval + 350, ct);
+                            continue;
+                        }
+                        if (unresolved != null)
+                        {
+                            if (at < 0 && ++seekRetry <= 6 && !f.Top)
+                            {
+                                Report(Stage.RECOVERING, "Approaching the saved edge in small steps");
+                                await adapter.MoveAsync(thread, "careful", ct);
+                                await control.Wait(control.Interval, ct);
+                                continue;
+                            }
+                            if (at < 0 || !unresolved.All(k => keys.Take(at).Contains(k)))
+                                return Finish(Stage.STALLED, "Unresolved history gap");
+                            unresolved = null;
+                            seekRetry = 0;
+                        }
                     }
                     if (incremental)
                     {
@@ -226,8 +312,31 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                         var savedSegment = incremental ? anchor.TakeLast(Math.Min(3, anchor.Length)).ToArray() : anchor.Take(Math.Min(anchor.Length, keys.Length - at)).ToArray();
                         int from = incremental ? at - savedSegment.Length + 1 : at;
                         if (savedSegment.Length < Math.Min(2, anchor.Length) || from < 0 || !keys.Skip(from).Take(savedSegment.Length).SequenceEqual(savedSegment) || !store.AllKnown(cp.Id, savedSegment)) return Finish(Stage.STALLED, "Boundary mismatch. Use full recount.");
-                        if (!rows.Skip(from).Take(savedSegment.Length).All(x => store.MatchesRole(cp.Id, x, cp.Mode == "Hybrid")))
-                            return Finish(Stage.STALLED, "Saved and selected records disagree.");
+                        var changed = rows.Skip(from).Take(savedSegment.Length)
+                            .Select(x => (Row: x, Reason: store.Disagreement(cp.Id, x, cp.Mode == "Hybrid")))
+                            .FirstOrDefault(x => x.Reason != null);
+                        if (changed.Reason != null)
+                        {
+                            string fingerprint = changed.Row.Key + changed.Reason + changed.Row.Role + changed.Row.Kind;
+                            if (roleMismatch != fingerprint) mismatchReads = 0;
+                            roleMismatch = fingerprint;
+                            if (!incremental && ++conflictBudget <= 12 && ++mismatchReads < 3)
+                            {
+                                Report(Stage.RECOVERING, "Verifying saved " + changed.Reason);
+                                await control.Wait(Math.Max(control.Interval, 600), ct);
+                                continue;
+                            }
+                            if (!incremental && mismatchReads >= 3 && changed.Reason == "voice classification" &&
+                               store.ConfirmVoice(cp, changed.Row) is { } corrected)
+                            {
+                                cp = corrected;
+                                roleMismatch = null;
+                                continue;
+                            }
+                            return Finish(Stage.STALLED, "Review required: " + changed.Reason);
+                        }
+                        roleMismatch = null;
+                        conflictBudget = 0;
                         if (incremental)
                         {
                             if (store.AnyKnown(cp.Id, additions.Select(x => x.Key).ToArray()))
@@ -251,7 +360,7 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                         return Finish(Stage.STALLED, "Repeated history before the boundary.");
                     cp = store.Commit(cp, rows[..match.Take], keys, names, ct, cp.Latest.Length == 0 ? latest : null);
                     // Limit retries per saved edge, not per multi-hour conversation.
-                    restarts = 0;
+                    knownSkips = restarts = 0;
                     Report(Stage.PROCESSING_MESSAGES, "Saved overlapping batch", match.Take);
                 }
                 bool moved = lastPosition != f.Position || lastHeight != f.Height || match.Take > 0;
@@ -281,7 +390,7 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     idle = 0;
                 }
                 if (idle >= 18) return Finish(Stage.STALLED, "Earlier history unverified. Check network or secure storage.");
-                if (!f.Top && match.Take == 0) await adapter.MoveAsync(thread, "older", ct);
+                if (!f.Top && match.Take == 0) await adapter.MoveAsync(thread, seeking && nearAnchor && adapter is IPositionHint ? "careful" : "older", ct);
                 Report(Stage.LOADING_HISTORY, f.Top ? "Verifying beginning" : "Reading older history");
                 if (!f.Top && idle <= 1 && control.Settle != null)
                     await control.Settle(control.Interval, ct);
