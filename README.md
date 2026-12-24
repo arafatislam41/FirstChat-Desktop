@@ -10,12 +10,12 @@
 ![Windows](https://img.shields.io/badge/Windows-x64-0078d4)
 ![.NET](https://img.shields.io/badge/.NET-10-512bd4)
 [![License](https://img.shields.io/badge/license-MIT-168272)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.0--beta.2-orange)](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.2)
+[![Version](https://img.shields.io/badge/version-1.0.0--beta.3-orange)](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.3)
 ![Downloads](https://img.shields.io/github/downloads/arafatislam41/FirstChat-Desktop/total)
 
-**Beta 2 · [What changed](docs/RELEASE.md) · [Upgrade from Beta 1](docs/INSTALL.md#upgrade-from-beta-1)**
+**Beta 3 · [What changed](docs/RELEASE.md) · [Upgrade from earlier betas](docs/INSTALL.md#upgrade-from-beta-1)**
 
-**[Download installer](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.2/FirstChat-Desktop-Setup-v1.0.0-beta.2-x64.exe) · [Portable ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.2/FirstChat-Desktop-v1.0.0-beta.2-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.2/SHA256SUMS.txt)**
+**[Download installer](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.3/FirstChat-Desktop-Setup-v1.0.0-beta.3-x64.exe) · [Portable ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.3/FirstChat-Desktop-v1.0.0-beta.3-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.3/SHA256SUMS.txt)**
 
 [বাংলা নির্দেশিকা](README.bn.md) · [Installation](docs/INSTALL.md) · [Known limitations](docs/RELEASE.md) · [Privacy](PRIVACY.md)
 
@@ -24,9 +24,18 @@
 FirstChat Desktop counts individual messages in a conversation you select. Compare sender totals, explore activity by date and save a report on your PC. The app uses its own browser profile and works independently of the Chrome extension.
 
 > [!IMPORTANT]
-> **Beta for personal analysis.** Local tests passed for counting, tray operation and exports. The Beta 1 live scan covered part of one conversation. Search stalled on that layout. Check coverage before relying on totals or dates. The Windows binaries are unsigned.
+> **Beta for personal analysis.** Local tests passed for counting, tray operation and exports. Only part of a live conversation was checked. Search stalled in Beta 1. Check coverage before relying on totals or dates. The Windows binaries are unsigned.
 
 ![Dashboard with synthetic data](assets/dashboard.png)
+
+## New in Beta 3
+
+- **Late messages** · If a previously missing ID appears between verified neighbours, FirstChat rechecks the sequence before committing the extra record. A changed sender role or newly recognized call can stop a count for review.
+- **Adaptive waiting** · Balanced and Performance check for changes to the transcript. Eco keeps fixed delays. A position hint can shorten recovery, but matching IDs remain necessary.
+- **Coverage checks** · Open Task manager to see batches, late rows, retries, voice messages, call events and checkpoint history. A zero gap count cannot prove that Messenger exposed every message.
+- **Catch-up** · On Message counter, opt into one update at the end of a completed full scan.
+- **Hybrid** · Select a chat and import a matching single-thread archive with your correct sender name. In History, use **Combine with selected** on the completed import. Three recent IDs must match in order, with matching sender roles. The original stays separate. Many exports lack usable IDs.
+- **Optional local text** · Turn on text storage for a single count or import. Open or delete the entries under **History → Text log**. Read [what is stored](PRIVACY.md) before enabling it.
 
 ## What happens when a scan is interrupted?
 
@@ -50,7 +59,7 @@ FirstChat Desktop counts individual messages in a conversation you select. Compa
 
 ## Before you sign in
 
-Use only conversations you have permission to process. Sign in on the provider page yourself. Browser site data and local scan metadata remain on this Windows account. The scan database omits message bodies. Reports may reveal activity patterns. Read [how to clear local data](PRIVACY.md).
+Use only conversations you have permission to process. Sign in on the provider page yourself. Browser site data and local scan metadata remain on this Windows account. Text logging is off by default. Opt-in text uses Windows account protection. Reports may reveal activity patterns. Read [how to clear local data](PRIVACY.md).
 
 ## Count a conversation
 
@@ -67,7 +76,8 @@ Use only conversations you have permission to process. Sign in on the provider p
 
 | Test | Result |
 | --- | --- |
-| Local beta 2 suite | 60 passed, 0 failed |
+| Local beta 3 suite | 71 passed, 0 failed |
+| Delayed rows | All nine positions tested returned 10 of 10, including both voice messages |
 | Repeated interruption fixture | 1,000 messages, five jumps and calls, no duplicate count |
 | Beta 2 portable WebView2 test | Voice players, call dialog, quoted audio, count and report export passed |
 | Beta 1 synthetic storage benchmark | Up to 1,100,000 records, no detected count or sender mismatch |

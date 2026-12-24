@@ -1,4 +1,4 @@
-const packageMetadata={version:'1.0.0-beta.2'};
+const packageMetadata={version:'1.0.0-beta.3'};
 
 export const APP = Object.freeze({
   name: 'FirstChat',

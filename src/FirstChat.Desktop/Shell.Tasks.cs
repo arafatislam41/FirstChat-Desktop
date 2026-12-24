@@ -148,18 +148,48 @@ public sealed partial class Shell
         var c = vm.History.FirstOrDefault(x => (x.Mode is "Count" or "Scroll") && x.State != "COMPLETED" && (string.IsNullOrEmpty(vm.Selected) || x.Thread == vm.Selected));
         if (c != null) ResumeFrom(c); else { vm.Message = L("No compatible unfinished scan", "অসমাপ্ত গণনা নেই"); Update(); }
     }
+    void ShowLog(string id)
+    {
+        if (vm.Running || !Confirm("Display locally stored message text on this screen?")) return;
+        int offset = 0;
+        var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Height = 380 };
+        var view = new Window { Owner = this, Title = "FirstChat · Local text", Width = 700, Height = 510, Background = Bg };
+        void Load(int n)
+        {
+            using var db = vm.Open();
+            var rows = db.Messages(id, n);
+            if (rows.Length == 0 && n > 0) return;
+            offset = n;
+            content.Text = rows.Length == 0 ? L("No saved text", "সংরক্ষিত লেখা নেই") : string.Join("\n\n—\n\n", rows);
+        }
+        Load(0);
+        view.Content = Stack(content, Row(B("←", () => Load(Math.Max(0, offset - 25))), B("→", () => Load(offset + 25)),
+            B(L("Delete log", "লগ মুছুন"), () => { if (Confirm("Remove this session’s saved text?")) { using var db = vm.Open(); db.DeleteMessages(id); view.Close(); } })));
+        view.ShowDialog();
+    }
     void Counting()
     {
+        var logNext = new CheckBox { Content = L("Save text for this count or import", "এই গণনা বা ইমপোর্টের লেখা রাখুন"), Foreground = Text };
+        var catchUp = new CheckBox { Content = L("After a full recount, check once for new messages", "পূর্ণ গণনা শেষে একবার নতুন বার্তা যাচাই করুন"), Foreground = Text };
+        bool Logging() => logNext.IsChecked == true;
+        void CountNow(string mode)
+        {
+            if (string.IsNullOrEmpty(vm.Selected)) { OpenBrowser(); return; }
+            _ = Launch(new Job(vm.Selected, mode, LogText: Logging(), CatchUp: mode == "Count" && catchUp.IsChecked == true));
+        }
+        Section("Optional encrypted text", "ঐচ্ছিক এনক্রিপ্টেড লেখা",
+            Note(L("Off by default. Only the next count or import. Windows account protection. No audio or media downloads.", "শুধু পরের গণনা বা ইমপোর্টে লেখা রাখবে। অডিও বা মিডিয়া ডাউনলোড হবে না।")),
+            logNext, catchUp);
         Section("Count accessible messages", "প্রাপ্ত বার্তা গণনা", Note(L("Full recount fixes the newest message at the start. Voice notes count once. Calls are events. After completion use Update new messages for later arrivals. Live count reads only loaded records.", "গণনা শুরুর পর আসা বার্তা শেষে ‘নতুন বার্তা গণনা’ দিয়ে যোগ করুন। ভয়েস নোট একবার গোনা হয়। কল বার্তা নয়। লাইভ গণনায় শুধু লোড করা বার্তা ধরা হয়।")),
-        Row(B(L("Start full recount", "পূর্ণ গণনা শুরু"), () => Begin("Count"), true), B(L("Live count", "লাইভ গণনা"), () => Begin("Live")), B(L("Add to queue", "তালিকায় যোগ"), () => Begin("Count", enqueue: true)), B(L("Choose chat", "চ্যাট বাছুন"), () => OpenBrowser())));
-        var prior = vm.History.FirstOrDefault(x => x.Thread == vm.Selected && x.Mode == "Count" && x.State == "COMPLETED");
+        Row(B(L("Start full recount", "পূর্ণ গণনা শুরু"), () => CountNow("Count"), true), B(L("Live count", "লাইভ গণনা"), () => CountNow("Live")), B(L("Add to queue", "তালিকায় যোগ"), () => Begin("Count", enqueue: true)), B(L("Choose chat", "চ্যাট বাছুন"), () => OpenBrowser())));
+        var prior = vm.History.FirstOrDefault(x => x.Thread == vm.Selected && (x.Mode is "Count" or "Hybrid") && x.State == "COMPLETED");
         var update = B(L("Update new messages", "নতুন বার্তা গণনা"), () => Begin("Update", id: prior!.Id)); update.IsEnabled = prior != null;
         Section("Continue safely", "সংরক্ষিত কাজ", Note(L("Resume verifies the last saved messages before adding anything. If IDs cannot be verified, counting stops. Recount to check older edits.", "শেষ সংরক্ষিত বার্তাগুলোর আইডি না মেলা পর্যন্ত গণনা বাড়বে না। মিল না পেলে কাজ থামবে। পুরোনো পরিবর্তন দেখতে পূর্ণ গণনা করুন।")), Row(B(L("Continue incomplete scan", "অসমাপ্ত গণনা চালান"), ResumeLast), update));
         var self = new TextBox { MaxLength = 180 };
         Section("Optional local analysis", "ঐচ্ছিক স্থানীয় বিশ্লেষণ", Note(L("One conversation per import. Enter your sender name as it appears in the export, or leave blank. Use readable JSON or a ZIP containing message_1.json, etc.", "একটি চ্যাটের JSON, ফোল্ডার বা ZIP নিন। নিজের পাঠানো বার্তা শনাক্ত করতে এক্সপোর্টের নামটি লিখুন।")), self, Row(B("JSON / ZIP", () =>
         {
-            var d = new OpenFileDialog { Filter = "Messenger|*.json;*.zip", Multiselect = true }; if (d.ShowDialog() == true) _ = Launch(new("local", "Import"), d.FileNames, self.Text);
-        }), B(L("Folder", "ফোল্ডার"), () => { var d = new OpenFolderDialog(); if (d.ShowDialog() == true) _ = Launch(new("local", "Import"), [d.FolderName], self.Text); })));
+            var d = new OpenFileDialog { Filter = "Messenger|*.json;*.zip", Multiselect = true }; if (d.ShowDialog() == true) _ = Launch(new("local", "Import", LogText: Logging()), d.FileNames, self.Text);
+        }), B(L("Folder", "ফোল্ডার"), () => { var d = new OpenFolderDialog(); if (d.ShowDialog() == true) _ = Launch(new("local", "Import", LogText: Logging()), [d.FolderName], self.Text); })));
     }
     void Finder(bool date)
     {
@@ -180,6 +210,7 @@ public sealed partial class Shell
         Section(vm.Active?.Mode ?? "Progress", vm.Active?.Mode ?? "অগ্রগতি",
         Even(2, Stack(Note(L("Oldest available", "পুরোনো তারিখ")), taskInfo.Old), Stack(Note(L("Elapsed", "সময়")), taskInfo.Time), Stack(Note(L("Average rate", "গড় গতি")), taskInfo.Rate), Stack(Note(L("Last progress", "শেষ অগ্রগতি")), taskInfo.Last)),
         Row(B(L("Pause", "বিরতি"), () => vm.Pause(true)), B(L("Resume", "চালু"), () => vm.Pause(false)), B(L("Stop & save", "থামুন ও রাখুন"), vm.Cancel), B(L("Retry keyword", "পুনরায় চেষ্টা"), () => vm.RetryRequested = true), B(L("Minimize to tray", "ট্রেতে রাখুন"), HideAll), B(L("Browser", "ব্রাউজার"), () => OpenBrowser()), B(L("Details", "বিস্তারিত"), () => Go(5)), B(L("Diagnostics", "ডায়াগনস্টিক"), () => External(Paths.Root))));
+        quality = Note(""); Section("Coverage checks", "গণনার যাচাই", quality);
         Section("Processing queue", "কাজের তালিকা", Note(L("One browser task at a time. An interrupted task pauses the queue.", "এক সময়ে একটি কাজ। ব্যর্থ হলে তালিকা থামবে।")), Row(B(L("Run queue", "তালিকা চালান"), RunQueue, true), B(L("Pause queue", "তালিকা থামান"), () => { vm.QueuePaused = true; vm.Pause(true); }), B(L("Resume unfinished", "অসমাপ্ত কাজ"), ResumeLast)));
         foreach (var j in vm.Queue.ToList())
         {

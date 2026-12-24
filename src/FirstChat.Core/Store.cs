@@ -12,6 +12,8 @@ public static class Vault
 public sealed class Store : IDisposable
 {
     readonly SqliteConnection db;
+    public bool LogText { get; set; }
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Checked = new();
     SqliteTransaction? active;
     public Store(string file)
     {
@@ -27,10 +29,16 @@ public sealed class Store : IDisposable
  CREATE TABLE IF NOT EXISTS records(session TEXT REFERENCES sessions(id) ON DELETE CASCADE, mid TEXT, role INTEGER, who TEXT, stamp INTEGER,kind TEXT, seconds INTEGER,event INTEGER, PRIMARY KEY(session,mid)) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS chronology ON records(session,stamp);
  CREATE TABLE IF NOT EXISTS names(session TEXT REFERENCES sessions(id) ON DELETE CASCADE,who TEXT,label BLOB,PRIMARY KEY(session,who));
+ CREATE TABLE IF NOT EXISTS journal(session TEXT REFERENCES sessions(id) ON DELETE CASCADE,mid TEXT,body BLOB NOT NULL,PRIMARY KEY(session,mid)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,data BLOB);
  PRAGMA user_version=1;
  """);
-        if ((string?)Cmd("PRAGMA quick_check(1)").ExecuteScalar() != "ok") throw new InvalidDataException("Database integrity");
+        if (!Checked.ContainsKey(file))
+        {
+            using var health = Cmd("PRAGMA quick_check(1)");
+            if ((string?)health.ExecuteScalar() != "ok") { db.Dispose(); throw new InvalidDataException("Database integrity"); }
+            Checked.TryAdd(file, true);
+        }
     }
     SqliteCommand Cmd(string sql, params object?[] args)
     {
@@ -47,7 +55,7 @@ public sealed class Store : IDisposable
     public Checkpoint? Read(string id) => Cmd("SELECT data FROM sessions WHERE id=$p0", id).ExecuteScalar() is byte[] b ? JsonSerializer.Deserialize<Checkpoint>(Vault.Open(b)) : null;
     public List<Checkpoint> Recent()
     {
-        using var c = Cmd("SELECT data FROM sessions ORDER BY updated DESC,rowid DESC LIMIT 200"); using var r = c.ExecuteReader();
+        using var c = Cmd("SELECT data FROM sessions WHERE state <> 'VERIFYING' ORDER BY updated DESC,rowid DESC LIMIT 200"); using var r = c.ExecuteReader();
         List<Checkpoint> rows = []; while (r.Read()) rows.Add(JsonSerializer.Deserialize<Checkpoint>(Vault.Open((byte[])r[0]))!); return rows;
     }
     static void CheckProgress(Checkpoint? prior, Checkpoint next)
@@ -78,8 +86,10 @@ public sealed class Store : IDisposable
         CheckProgress(prior, a);
         if (latest != null) a = a with { Latest = latest };
         if (prior == null) Write(a);
-        using var insert = Cmd("INSERT OR IGNORE INTO records VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7)", a.Id, "", 0, "", 0L, "", 0, 0);
+        using var log = LogText ? Cmd("INSERT INTO journal VALUES($p0,$p1,$p2)", a.Id, "", Array.Empty<byte>()) : null;
+        using var insert = Cmd("INSERT INTO records VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7) ON CONFLICT(session,mid) DO NOTHING", a.Id, "", 0, "", 0L, "", 0, 0);
         insert.Transaction = tx; insert.Prepare();
+        long voices = a.Voices, calls = a.Calls, shares = a.Shares;
         long mine = a.Mine, other = a.Other, unknown = a.Unknown, duplicates = a.Duplicates; bool uncertain = a.Ambiguous;
         long? oldest = a.Oldest, newest = a.Newest; var people = new Dictionary<string, string>();
         foreach (var row in batch)
@@ -88,7 +98,7 @@ public sealed class Store : IDisposable
             string who = row.Role switch { 0 => "unknown", 1 => "self", _ => row.Sender! };
             if (!people.TryGetValue(who, out string? hash))
             {
-                hash = Token.Hash(a.Id + ":" + who); people[who] = hash;
+                hash = Token.Hash((a.ParticipantScope ?? a.Id) + ":" + who); people[who] = hash;
                 if (names && row.Role == 2) Exec("INSERT OR IGNORE INTO names VALUES($p0,$p1,$p2)", a.Id, hash, Vault.Seal(who));
             }
             if (!row.Stable) uncertain = true;
@@ -96,13 +106,75 @@ public sealed class Store : IDisposable
             p[1].Value = row.Stable ? row.Key : Guid.NewGuid().ToString("N"); p[2].Value = row.Role; p[3].Value = hash;
             p[4].Value = row.Time is long t ? t : DBNull.Value; p[5].Value = row.Kind; p[6].Value = row.Seconds; p[7].Value = row.Event ? 1 : 0;
             if (insert.ExecuteNonQuery() == 0) { duplicates++; continue; }
+            if (row.Kind is "audio-call" or "video-call" or "missed-call") calls++;
             if (row.Event) continue;
+            if (row.Kind == "voice") voices++;
+            if (row.Kind is "photo" or "link" or "reel" or "post") shares++;
+            if (log != null && !string.IsNullOrWhiteSpace(row.Text))
+            {
+                log.Parameters[1].Value = p[1].Value;
+                log.Parameters[2].Value = Vault.Seal(row.Text);
+                log.ExecuteNonQuery();
+            }
             if (row.Time is long ts) { oldest = Math.Min(oldest ?? ts, ts); newest = Math.Max(newest ?? ts, ts); }
             switch (row.Role) { case 1: mine++; break; case 2: other++; break; default: unknown++; break; }
         }
-        var next = Write(a with { Total = mine + other + unknown, Oldest = oldest, Newest = newest, LastProgress = mine + other + unknown > a.Total ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : a.LastProgress, Mine = mine, Other = other, Unknown = unknown, Duplicates = duplicates, Previous = boundary, Ambiguous = uncertain });
+        if (boundary.Length > 0 && a.Mode is "Count" or "Scroll" && batch.Count > 0)
+            a = a with { Batches = a.Batches + 1, Anchors = (a.Anchors ?? []).Prepend(boundary.Take(6).ToArray()).Take(12).ToArray() };
+        var next = Write(a with { Voices = voices, Calls = calls, Shares = shares, Total = mine + other + unknown, Oldest = oldest, Newest = newest, LastProgress = mine + other + unknown > a.Total ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : a.LastProgress, Mine = mine, Other = other, Unknown = unknown, Duplicates = duplicates, Previous = boundary, Ambiguous = uncertain });
         ct.ThrowIfCancellationRequested(); tx.Commit(); return next;
     }
+    public string[] Messages(string session, int offset = 0)
+    {
+        using var c = Cmd("SELECT j.body FROM journal j JOIN records r USING(session,mid) WHERE j.session=$p0 ORDER BY r.stamp DESC,j.mid LIMIT 25 OFFSET $p1", session, offset);
+        using var r = c.ExecuteReader();
+        var values = new List<string>();
+        while (r.Read()) values.Add(Vault.Open((byte[])r[0]));
+        return values.ToArray();
+    }
+    public void DeleteMessages(string session) => Exec("DELETE FROM journal WHERE session=$p0", session);
+
+    public Checkpoint SeedHybrid(string source, string route)
+    {
+        using var tx = db.BeginTransaction();
+        active = tx;
+        var saved = Read(source) ?? throw new InvalidDataException();
+        if (saved.Mode != "Import" || saved.State != "COMPLETED" || saved.Ambiguous || saved.Total < 3 ||
+           (Token.Thread(route) != route && route != "https://fixture.invalid/t/test"))
+            throw new InvalidDataException();
+        using var missing = Cmd("SELECT 1 FROM records WHERE session=$p0 AND (stamp IS NULL OR mid NOT LIKE 'I%') LIMIT 1", source);
+        if (missing.ExecuteScalar() != null) throw new InvalidDataException("No reliable timeline");
+        using var c = Cmd("SELECT mid,stamp FROM records WHERE session=$p0 ORDER BY stamp DESC LIMIT 4", source);
+        var ids = new List<string>();
+        using (var reader = c.ExecuteReader())
+        {
+            long? prev = null;
+            while (reader.Read())
+            {
+                if (reader.GetInt64(1) == prev) throw new InvalidDataException("Ambiguous edge");
+                prev = reader.GetInt64(1);
+                ids.Add(reader.GetString(0));
+            }
+        }
+        var seed = Write(saved with { Id = Guid.NewGuid().ToString("N"), Thread = route, Mode = "Hybrid", ParticipantScope = source, State = "VERIFYING", Latest = ids.Take(3).Reverse().ToArray() });
+        Exec("INSERT INTO records SELECT $p0,mid,role,who,stamp,kind,seconds,event FROM records WHERE session=$p1", seed.Id, source);
+        tx.Commit();
+        return seed;
+    }
+    public bool MatchesRole(string id, Item row, bool hybrid = true)
+    {
+        using var c = Cmd("SELECT role,event,kind FROM records WHERE session=$p0 AND mid=$p1", id, row.Key);
+        using var r = c.ExecuteReader();
+        return r.Read() && r.GetInt32(0) == row.Role && (!hybrid || row.Role != 0) && r.GetBoolean(1) == row.Event && (hybrid || row.Kind != "voice" || r.GetString(2) == "voice");
+    }
+    long Known(string id, string[] keys)
+    {
+        if (keys.Length == 0) return 0;
+        using var c = Cmd("SELECT count(*) FROM records WHERE session=$p0 AND mid IN (SELECT value FROM json_each($p1))", id, JsonSerializer.Serialize(keys));
+        return (long)c.ExecuteScalar()!;
+    }
+    public bool AllKnown(string id, string[] keys) => Known(id, keys) == keys.Length;
+    public bool AnyKnown(string id, string[] keys) => Known(id, keys) > 0;
     public bool Has(string id, string key)
     {
         using var c = Cmd("SELECT 1 FROM records WHERE session=$p0 AND mid=$p1", id, key);

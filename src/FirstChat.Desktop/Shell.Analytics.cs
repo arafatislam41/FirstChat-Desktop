@@ -38,7 +38,7 @@ public sealed partial class Shell
             for (int i = 0; i < 3; i++) legend.Children.Add(T($"●  {labels[i]}   {100.0 * values[i] / cp.Total:F1}%", 14, colors[i], true));
             legend.VerticalAlignment = VerticalAlignment.Center;
             Add(Even(2, Box(Row(donut, legend)), Box(Stack(T(L("Observation window", "সময়সীমা"), 17, null, true),
-            Note($"{Date(cp.Oldest)}  →  {Date(cp.Newest)}"), T($"Dated   {a.Dated:N0}     /     {cp.Total:N0}"), T($"Active days   {a.Days.Count:N0}    ·    Streak   {a.LongestStreak}"), T($"Mean / active day   {a.AverageActiveDay?.ToString() ?? "—"}"), T($"Duplicate IDs skipped   {cp.Duplicates:N0}")))));
+            Note($"{Date(cp.Oldest)}  →  {Date(cp.Newest)}"), T($"Dated   {a.Dated:N0}     /     {cp.Total:N0}"), T($"Active days   {a.Days.Count:N0}    ·    Streak   {a.LongestStreak}"), T($"Mean / active day   {a.AverageActiveDay?.ToString() ?? "—"}"), T($"Repeat observations   {cp.Duplicates + cp.SeenAgain:N0}")))));
             Add(Even(2, Bars(L("Message types", "বার্তার ধরন"), a.Types), Bars(L("Participants", "অংশগ্রহণকারী"), a.People)));
             if (a.Dated > 0)
             {

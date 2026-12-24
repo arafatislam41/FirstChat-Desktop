@@ -51,7 +51,7 @@ public static class Diagnostics
                 proc.Refresh(); edge.Refresh(); peak = Math.Max(peak, proc.WorkingSet64);
                 if (i % 30 == 1 || !soak) Log($"tick={i} rows={cp.Total} dup={cp.Duplicates} cpu_ms={proc.TotalProcessorTime.TotalMilliseconds:F0} ram={proc.WorkingSet64} browserParentRam={edge.WorkingSet64} db={new FileInfo(Path.Combine(dir, "validation.db")).Length}");
                 if (soak) await Task.Delay(2000);
-            } while (soak ? timer.Elapsed.TotalMinutes < 30 : i < 3);
+            } while (soak ? timer.Elapsed.TotalMinutes < 120 : i < 3);
             Log($"PASS hidden WebView2 elapsed={timer.Elapsed.TotalSeconds:F1} expected={100 + (i - 1) * 80} actual={cp.Total} peakWorking={proc.PeakWorkingSet64}");
         }
         catch (Exception e) { Log("FAIL " + e.GetType().Name + " " + e.HResult + " " + e.StackTrace?.Split('\n').FirstOrDefault()); Environment.ExitCode = 1; }

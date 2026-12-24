@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><UseWPF>true</UseWPF><StartupObject>Probe</StartupObject></PropertyGroup><ItemGroup><ProjectReference Include="../../src/FirstChat.Desktop/FirstChat.Desktop.csproj"/></ItemGroup></Project>

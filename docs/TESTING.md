@@ -1,5 +1,13 @@
 # Windows beta test record
 
+## Beta 3 · Local verification
+
+All 71 .NET tests passed. A regression fixture starts with a 10-message window missing one of the first nine records, then delivers the complete window after the third observation. Beta 2 incorrectly reported 9 as complete in six cases. Beta 3 counted all 10 in each case. The newest slot is deliberately excluded because it defines the initial cutoff. Other tests cover role conflicts, stale saves, hint rejection, hybrid mismatches, DPAPI journal rollback and deletion.
+
+Run `dotnet run --project tests/FirstChat.Replay -c Release` from the repository root on Windows. It uses an isolated WebView2 profile, a 40-row DOM and 10-row steps over 1,000 synthetic messages, with the replay adapter controlling the scroll boundaries. One development run measured 47.757 seconds with adaptive settling and 140.857 seconds with fixed 600 ms base delays. Both returned 1,000 messages, 500 self sends. This measures a deterministic local replay without network delays. Do not extrapolate it to live throughput.
+
+The 1,100,000-record storage benchmark took 152.841 seconds, 122.265 CPU seconds and 73,105,408 bytes peak working set on this run. All 11,000 injected duplicate IDs were skipped. No missing or misattributed records were detected. Earlier beta timing was 144.717 seconds. The measurements were made under different concurrent loads.
+
 ## Beta 2 · Local synthetic verification
 
 All 60 .NET cases passed. New cases include incoming messages during initial stabilization, voice exports, repeated players sharing an ID, missed and video calls, cancellation followed by database reopen, stale writers, missing IDs, reordered anchors and incremental updates spanning multiple windows. A 1,000-message scenario injected five call interruptions and scroll jumps. Expected and actual both equalled 1,000 with 500 self sends and no duplicates. A separate test held a call overlay for 90 simulated polls with no scroll or increase. Delays were simulated in these cases.

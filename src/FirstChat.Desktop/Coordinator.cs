@@ -18,7 +18,7 @@ public record Options
     public string Words { get; set; } = "";
     public int Search { get; set; } = 0;
 }
-public record Job(string Route, string Mode, string? Id = null, string? Date = null, string? Words = null)
+public record Job(string Route, string Mode, string? Id = null, string? Date = null, string? Words = null, bool LogText = false, bool CatchUp = false)
 {
     public string Label => Token.Hash(Route)[..8] + "   /   " + Mode;
 }
@@ -64,6 +64,8 @@ public sealed partial class Coordinator : ObservableObject
     public async Task<Checkpoint?> Run(Job job, Browser? browser, string[]? files, string self)
     {
         if (Running) return null;
+        bool logging = job.LogText && job.Mode is "Count" or "Import" or "Live";
+        if (browser != null) browser.LogText = logging;
         Active = job; cancel = new(); var ct = cancel.Token;
         control = new() { Interval = Delay }; Message = "INITIALIZING"; Last = null;
         var progress = new Progress<ProgressInfo>(p => { if (Active != job) return; Last = p.Session; if (!Paused) Message = p.Session.State + "  ·  " + p.Detail; });
@@ -73,8 +75,22 @@ public sealed partial class Coordinator : ObservableObject
             var result = await Task.Run(async () =>
             {
                 using var store = Open();
+                store.LogText = logging;
                 if (files != null) return Importer.Analyze(files, store, self, Settings.Names, emit, ct);
                 if (browser == null) throw new CoverageException("Not connected");
+                if (job.Mode == "Hybrid" && job.Id != null)
+                {
+                    var seed = store.SeedHybrid(job.Id, job.Route);
+                    bool done = false;
+                    try
+                    {
+                        var merged = await new Counter(browser, store, control, emit).Run(seed with { State = "COMPLETED" }, Settings.Names, ct, true);
+                        done = merged.State == "COMPLETED";
+                        if (!done) { ct.ThrowIfCancellationRequested(); throw new CoverageException("Export edge unavailable"); }
+                        return merged;
+                    }
+                    finally { if (!done) { store.Forget(seed.Id); Last = null; } }
+                }
                 var s = job.Id == null ? Checkpoint.New(job.Route, job.Mode) : store.Read(job.Id) ?? throw new InvalidDataException();
                 if (s.Thread != job.Route) throw new InvalidDataException();
                 if (job.Mode == "Live")
@@ -85,8 +101,13 @@ public sealed partial class Coordinator : ObservableObject
                 }
                 if (job.Mode is "Count" or "Update" or "Scroll")
                 {
+                    if (Settings.Speed != 0) control.Settle = (ms, token) => browser.Settle(job.Route, ms, token);
                     var engine = new Counter(browser, store, control, emit);
-                    return await engine.Run(s, Settings.Names, ct, job.Mode == "Update");
+                    var counted = await engine.Run(s, Settings.Names, ct, job.Mode == "Update");
+                    if (job.Mode != "Count" || !job.CatchUp || counted.State != "COMPLETED" || ct.IsCancellationRequested)
+                        return counted;
+                    emit(new(counted, "Checking messages received during this scan"));
+                    return await engine.Run(counted, Settings.Names, ct, true);
                 }
                 return await Search(browser, store, s, job, emit, ct);
             }, ct);
@@ -97,10 +118,10 @@ public sealed partial class Coordinator : ObservableObject
         catch (Exception ex)
         {
             Paths.Log("task_" + ex.GetType().Name);
-            Message = ex switch { CoverageException => "STALLED · Open the original conversation", InvalidDataException => "Invalid or mixed inputs. Use one readable conversation.", _ => "FAILED · Check the browser, local data or free space." };
+            Message = job.Mode == "Hybrid" ? "No merge. Check stable IDs, sender names and timestamps. Original export preserved." : ex switch { CoverageException => "STALLED · Open the original conversation", InvalidDataException => "Invalid or mixed inputs. Use one readable conversation.", _ => "FAILED · Check the browser, local data or free space." };
             return null;
         }
-        finally { Active = null; cancel.Dispose(); cancel = null; Refresh(); }
+        finally { if (browser != null) browser.LogText = false; Active = null; cancel.Dispose(); cancel = null; Refresh(); }
     }
     sealed record Info(string Phase, bool Done, int Completed, int Total, JsonElement Cursor);
     async Task<Checkpoint> Search(Browser browser, Store store, Checkpoint s, Job job, Action<ProgressInfo> emit, CancellationToken ct)

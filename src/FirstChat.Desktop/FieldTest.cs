@@ -7,7 +7,7 @@ internal static class FieldTest{
  void Log(string code)=>File.AppendAllText(output,DateTime.UtcNow.ToString("HH:mm:ss")+" "+code+Environment.NewLine);
  var window=new MessengerWindow(Paths.Root){Width=Math.Min(1400,SystemParameters.WorkArea.Width),CanExit=true,ShowActivated=false,ShowInTaskbar=false};
  try{
- var vm=new Coordinator();var selected=vm.Selected;
+ var vm=new Coordinator();vm.Settings.Names=false;var selected=vm.Selected;
  if(string.IsNullOrEmpty(selected)||Token.Thread(selected)!=selected){Log("No explicit selection");return;}
  window.Busy=true;window.Show();await window.Start(false);
  var host=window.Host;
@@ -54,7 +54,7 @@ internal static class FieldTest{
  if(step==4)vm.Pause(true);if(step==6)vm.Pause(false);
  var cp=vm.Last;
  if(step<=8||step%10==0)Log($"Run {cp?.State} paused={vm.Paused} records={cp?.Total} balanced={cp?.Balanced} unknown={cp?.Unknown} dup={cp?.Duplicates} MB={Process.GetCurrentProcess().WorkingSet64/1048576}");
- if(time.Elapsed.TotalMinutes>6||File.Exists(Path.Combine(AppContext.BaseDirectory,"stop.test")))vm.Cancel();
+ if(time.Elapsed.TotalMinutes>120||File.Exists(Path.Combine(AppContext.BaseDirectory,"stop.test")))vm.Cancel();
  }
  var result=await task;
  Log($"Final {result?.State} count={result?.Total} balanced={result?.Balanced}");

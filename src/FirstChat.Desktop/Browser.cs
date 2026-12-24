@@ -1,7 +1,7 @@
 using System.Reflection;
 namespace FirstChat;
 
-public sealed class Browser : IConversationAdapter, IDisposable
+public sealed class Browser : IConversationAdapter, IPositionHint, IDisposable
 {
     public readonly BrowserSurface View = new();
     readonly bool test;
@@ -9,6 +9,17 @@ public sealed class Browser : IConversationAdapter, IDisposable
     public Browser(bool synthetic = false) { test = synthetic; View.Active = test; }
     public string? Current => test ? Fixture : Ready ? Token.Thread(View.Source?.AbsoluteUri) : null;
     bool failed;
+    public bool LogText;
+    readonly string reader = "__fcRead" + Guid.NewGuid().ToString("N");
+    string? installed;
+    public async Task Settle(string thread, int budget, CancellationToken ct)
+    {
+        for (int t = 0; t < budget; t += 100)
+        {
+            await Task.Delay(100, ct);
+            if (t >= 100 && await Eval<bool>(thread, new { thread, action = "settled" }, ct)) return;
+        }
+    }
     public bool Ready => !failed && View.CoreWebView2 != null;
     public event Action<string>? Status;
     static readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web);
@@ -34,6 +45,7 @@ public sealed class Browser : IConversationAdapter, IDisposable
         core.NavigationStarting += (_, e) =>
         {
             if (!Token.Allowed(e.Uri) && !(test && e.Uri.StartsWith("data:text/html")) && e.Uri != "about:blank") { e.Cancel = true; Status?.Invoke("Navigation blocked"); return; }
+            installed = null;
             Status?.Invoke("Loading");
         };
         core.NavigationCompleted += (_, e) => Status?.Invoke(e.IsSuccess ? Current != null ? "Conversation" : "Browser ready" : "Load failed");
@@ -50,19 +62,28 @@ public sealed class Browser : IConversationAdapter, IDisposable
     public Task<T?> Eval<T>(string thread, object command, CancellationToken ct) => View.Dispatcher.InvokeAsync(async () =>
     {
         if (Current != thread || !Ready) throw new CoverageException("Select the original thread");
-        string source = script;
-        var expression = "(()=>{" + source + "\nreturn FC.run(" + JsonSerializer.Serialize(command, json) + ")})()";
-        string raw = await View.ExecuteScriptAsync(expression).WaitAsync(TimeSpan.FromSeconds(20), ct);
+        string args = JsonSerializer.Serialize(command, json);
+        string raw = "null";
+        if (installed == thread)
+            raw = await View.ExecuteScriptAsync($"globalThis.{reader}?.({args})").WaitAsync(TimeSpan.FromSeconds(20), ct);
+        if (raw == "null" && Current == thread)
+        {
+            var expression = "(()=>{" + script + "\n globalThis." + reader + "=FC.run; return FC.run(" + args + ")})()";
+            raw = await View.ExecuteScriptAsync(expression).WaitAsync(TimeSpan.FromSeconds(20), ct);
+            installed = raw == "null" ? null : thread;
+        }
         if (Current != thread || raw.Length > 8000000 || raw == "null") throw new CoverageException("Conversation unavailable");
         return JsonSerializer.Deserialize<T>(raw, json);
     }).Task.Unwrap();
     public async Task<Frame> ObserveAsync(string thread, CancellationToken ct)
     {
-        var f = await Eval<Frame>(thread, new { thread, action = "observe" }, ct) ?? throw new CoverageException("Missing frame");
+        var f = await Eval<Frame>(thread, new { thread, action = "observe", logText = LogText }, ct) ?? throw new CoverageException("Missing frame");
         if (f.Route != thread || f.Rows == null || f.Rows.Length > 25000) throw new CoverageException("Invalid batch");
         foreach (var item in f.Rows) item.Validate();
         return f;
     }
+    public Task<bool> Restore(string route, double position, double height, CancellationToken ct) =>
+        Eval<bool>(route, new { thread = route, action = "restore", position, height }, ct);
     public async Task MoveAsync(string thread, string action, CancellationToken ct)
     {
         if (await Eval<bool>(thread, new { thread, action }, ct) != true) throw new CoverageException("Action not available");

@@ -17,7 +17,7 @@ public sealed partial class Shell : Window
     bool dark, exiting, waitingExit;
     int page; long cpuTicks, ticks;
     string metrics = ""; TextBlock? message, resource, status, address;
-    TextBlock[] figures = []; BlockData? taskInfo;
+    TextBlock[] figures = []; BlockData? taskInfo; TextBlock? quality;
     record BlockData(TextBlock Old, TextBlock Time, TextBlock Rate, TextBlock Last);
     string L(string en, string bn) => opt.Bangla ? bn : en;
     static SolidColorBrush Ink(string color) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)); b.Freeze(); return b; }
@@ -97,7 +97,7 @@ public sealed partial class Shell : Window
         }
         var rail = new ScrollViewer { Background = Ink("#10253B"), Content = nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         layout.Children.Add(rail); Grid.SetColumn(scroll, 1); layout.Children.Add(scroll);
-        body.Children.Clear(); scroll.ScrollToTop(); figures = []; taskInfo = null;
+        body.Children.Clear(); scroll.ScrollToTop(); figures = []; taskInfo = null; quality = null;
         var heading = new DockPanel { Margin = new(0, 0, 12, 17) };
         var lang = B(L("বাংলা", "English"), () => { opt.Bangla = !opt.Bangla; vm.Persist(); Go(page); }); DockPanel.SetDock(lang, Dock.Right); heading.Children.Add(lang);
         heading.Children.Add(Stack(T("FIRSTCHAT   /   " + L("LOCAL WORKSPACE", "স্থানীয় ওয়ার্কস্পেস"), 10, Accent, true), T(titles[page], 28, null, true))); Add(heading);
@@ -145,6 +145,17 @@ public sealed partial class Shell : Window
                 buttons.Children.Add(B(L("Select", "বাছুন"), () => { if (vm.Running) return; vm.Selected = s.Thread; vm.Persist(); OpenBrowser(s.Thread); }));
                 if (s.State != "COMPLETED" && s.Mode != "Live") buttons.Children.Add(B(L("Resume", "চালু"), () => ResumeFrom(s)));
             }
+            if (max > 3)
+            {
+                if (s.Mode == "Import" && s.State == "COMPLETED")
+                    buttons.Children.Add(B(L("Combine with selected", "বাছা চ্যাটে মেলান"), () =>
+                    {
+                        if (vm.Selected == null) { vm.Message = L("Select the matching chat first", "আগে একই চ্যাট বেছে নিন"); Update(); return; }
+                        if (Confirm("Verify this export against the selected conversation? Only matching stable IDs can be combined."))
+                            Begin("Hybrid", id: s.Id);
+                    }));
+                buttons.Children.Add(B(L("Text log", "লেখার লগ"), () => ShowLog(s.Id)));
+            }
             if (max > 3) buttons.Children.Add(B(L("Remove", "সরান"), () => { if (vm.Running || !Confirm("Remove this local result and checkpoint?")) return; using var db = vm.Open(); db.Forget(s.Id); vm.Refresh(); vm.Viewing = null; vm.Last = null; Go(6); }));
             string checkpoint = s.Previous.Length == 0 ? "" :
                 L("  ·  Oldest dated message ", "  ·  সবচেয়ে পুরোনো তারিখযুক্ত বার্তা ") + Date(s.Oldest);
@@ -160,6 +171,7 @@ public sealed partial class Shell : Window
         if (page == 0 || page == 7) Fill(figures, vm.Last ?? vm.History.FirstOrDefault());
         if (taskInfo != null && vm.Last is { } s)
         {
+            if (quality != null) quality.Text = $"{L("Saved batches", "সংরক্ষিত ব্যাচ")} {s.Batches}   •   {L("Late rows recovered", "পরে পাওয়া")} {s.Recovered}   •   {L("Gap retries", "ফাঁক যাচাই")} {s.Gaps}   •   {L("Repeat observations", "পুনরাবৃত্তি")} {s.SeenAgain + s.Duplicates}   •   {L("Unknown", "অজানা")} {s.Unknown}   •   {s.State}\n{L("Voice notes", "ভয়েস নোট")} {s.Voices}   •   {L("Calls", "কল")} {s.Calls}   •   {L("Photos, links, posts and reels", "ছবি, লিংক, পোস্ট ও রিল")} {s.Shares}   •   {L("Restore points", "সংরক্ষিত অবস্থান")} {s.Anchors?.Length ?? 0}";
             taskInfo.Old.Text = Date(s.Oldest); taskInfo.Time.Text = TimeSpan.FromSeconds(s.Seconds).ToString("c");
             taskInfo.Rate.Text = s.Seconds > 0 ? $"{(double)s.Total / s.Seconds:F1} /s" : "—";
             taskInfo.Last.Text = s.LastProgress == 0 ? "—" : DateTimeOffset.FromUnixTimeSeconds(s.LastProgress).ToLocalTime().ToString("T");

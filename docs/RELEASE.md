@@ -1,10 +1,16 @@
-# 1.0.0-beta.2 · Windows x64
+# 1.0.0-beta.3 · Windows x64
 
-[Download the unsigned Windows beta](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.2). The update client checks GitHub release metadata on request. SHA-256 checks file integrity, not publisher identity.
+[Download the unsigned Windows beta](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.3). The update client checks GitHub release metadata on request. SHA-256 checks file integrity, not publisher identity.
 
 Includes embedded Messenger, message counting, checkpoint history, optional JSON import, search and date tools, queue controls, tray operation and five local report formats. Read [installation](INSTALL.md) and [test evidence](TESTING.md).
 
-## Beta 2 changes
+## Beta 3 changes
+
+See the [changelog](../CHANGELOG.md) and [privacy guide](../PRIVACY.md). Beta 3 rechecks late insertions, caches the document reader, watches layout changes and stores up to 12 recent checkpoint sequences. A pixel hint can help recovery, but the counter must verify IDs before moving forward.
+
+The Message counter screen offers two opt-ins. One saves available text for this count or import using DPAPI. The other checks for arrivals once after a successful full recount. The optional hybrid workflow is under History. Use only a completed, stable-ID export with a known sender identity. Ensure the correct live chat is selected. Failure leaves the original import intact.
+
+## Counting boundaries
 
 A full count fixes its newest message at the first usable bottom position. For example, if 20 new messages arrive after the scan starts, let it complete, then use **Update new messages**. The update verifies the previous newest IDs before adding newer records. It does not revisit old edits or deletions.
 
@@ -14,7 +20,7 @@ History shows the oldest dated message available. The actual resume boundary use
 
 ## Verification
 
-All 60 local tests passed. A synthetic thread with five interruptions finished at 1,000 of 1,000 messages with no duplicate count. The extracted portable app passed synthetic WebView2, export and navigation checks. Live calls and an in-place installer upgrade from Beta 1 have not been verified.
+All 71 local tests passed. A synthetic thread with five interruptions finished at 1,000 of 1,000 messages with no duplicate count. The extracted portable app passed synthetic WebView2, export and navigation checks. Live calls and an in-place installer upgrade from Beta 1 have not been verified.
 
 ## Known limitations
 

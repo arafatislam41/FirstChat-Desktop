@@ -4,9 +4,9 @@ namespace FirstChat;
 public sealed class Analytics
 {
     public required Checkpoint Summary { get; init; }
-    public string Version => "1.0.0-beta.2";
+    public string Version => "1.0.0-beta.3";
     public DateTime GeneratedUtc { get; } = DateTime.UtcNow;
-    public string Coverage => Summary.Mode == "Import" ? "Selected export only. Missing or unidentifiable records may affect totals." : Summary.State == "COMPLETED" ? "Accessible history only. Deleted, unsynced and older edited records may differ." : "Partial • history not fully verified";
+    public string Coverage => Summary.Mode == "Hybrid" ? "Selected export plus verified newer records. Earlier gaps and sender aliases may remain." : Summary.Mode == "Import" ? "Selected export only. Missing or unidentifiable records may affect totals." : Summary.State == "COMPLETED" ? "Accessible history only. Deleted, unsynced and older edited records may differ." : "Partial • history not fully verified";
     public SortedDictionary<string, long> People { get; } = new();
     public SortedDictionary<string, long> Days { get; } = new();
     public SortedDictionary<string, long> Months { get; } = new();
@@ -32,7 +32,7 @@ public sealed class Analytics
     static void Add(SortedDictionary<string, long> d, string k) => d[k] = d.GetValueOrDefault(k) + 1;
     public static Analytics Compute(Store store, Checkpoint s, bool showNames)
     {
-        var a = new Analytics { Summary = s with { Thread = Token.Hash(s.Thread)[..8], Previous = [], Latest = [], Cursor = null } };
+        var a = new Analytics { Summary = s with { Thread = Token.Hash(s.Thread)[..8], Previous = [], Latest = [], Anchors = null, ParticipantScope = null, Cursor = null } };
         DateTime? last = null; string? previous = null;
         var labels = new Dictionary<string, string>(); long replies = 0; double minutes = 0, gap = 0; int streak = 0, p = 0;
         foreach (var r in store.Records(s.Id))

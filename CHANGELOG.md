@@ -1,3 +1,15 @@
+# 1.0.0-beta.3 · [Windows prerelease](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.3)
+
+- Fixed a false completion when an interior message appeared after initial loading. Validate the available saved segment, roles and events, including on resume.
+- Use a rolling set of 12 ID sequences, bounded scroll hints and batched SQLite membership checks. Preserve the last committed count on ambiguity.
+- Reuse the document reader and observe DOM and layout changes. Let users request one follow-up update.
+- Show scan diagnostics, voice and call totals, retries and recovered rows.
+- Add optional per-task DPAPI text storage with a paged viewer and deletion. Default scans omit bodies.
+- Combine eligible imports with newer live messages after checking three stable IDs and roles. Reject uncertain overlaps without changing the source.
+- Add a repeatable synthetic WebView2 timing harness and two-hour developer soak mode.
+
+[Compare Beta 2 and Beta 3](https://github.com/arafatislam41/FirstChat-Desktop/compare/v1.0.0-beta.2...v1.0.0-beta.3)
+
 # 1.0.0-beta.2 · [Windows prerelease](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.2)
 
 - Count recognized voice notes once per stable message ID. Separate recognized calls from messages and wait through detected call dialogs.

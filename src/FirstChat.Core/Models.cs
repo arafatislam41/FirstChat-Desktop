@@ -29,7 +29,7 @@ public static class Token
     }
 }
 public record Frame(string Route, Item[] Rows, bool Bottom, bool Top, bool Evidence, bool Busy, bool Reverse, double Position = 0, double Height = 0, bool CallActive = false);
-public record Checkpoint(string Id, string Thread, string Mode, string[] Latest, string[] Previous, long Total = 0, long Mine = 0, long Other = 0, long Unknown = 0, long Duplicates = 0, bool Ambiguous = false, long Seconds = 0, string State = "CREATED", long Updated = 0, string? Cursor = null, long? Oldest = null, long? Newest = null, long LastProgress = 0)
+public record Checkpoint(string Id, string Thread, string Mode, string[] Latest, string[] Previous, long Total = 0, long Mine = 0, long Other = 0, long Unknown = 0, long Duplicates = 0, bool Ambiguous = false, long Seconds = 0, string State = "CREATED", long Updated = 0, string? Cursor = null, long? Oldest = null, long? Newest = null, long LastProgress = 0, long Recovered = 0, long Gaps = 0, long Batches = 0, string[][]? Anchors = null, long SeenAgain = 0, string? ParticipantScope = null, long Voices = 0, long Calls = 0, long Shares = 0)
 {
     public static Checkpoint New(string thread, string mode = "Count") => new(Guid.NewGuid().ToString("N"), thread, mode, [], []);
     public bool Balanced => Total == Mine + Other + Unknown;
@@ -37,6 +37,18 @@ public record Checkpoint(string Id, string Thread, string Mode, string[] Latest,
 public record Alignment(int Shared, int Take, bool Gap, bool Uncertain);
 public static class MessageIdentityEngine
 {
+    public static int[]? Insertions(string[] saved, string[] current)
+    {
+        if (saved.Length < 2 || current.Length <= saved.Length || saved[0] != current[0] || saved[^1] != current[^1]) return null;
+        int next = 0;
+        var added = new List<int>();
+        for (int i = 0; i < current.Length; i++)
+        {
+            if (next < saved.Length && current[i] == saved[next]) next++;
+            else added.Add(i);
+        }
+        return next == saved.Length ? added.ToArray() : null;
+    }
     // DOM order is oldest first. Older windows end with the previous window's prefix.
     public static Alignment Align(string[] before, string[] current)
     {
@@ -53,6 +65,10 @@ public static class MessageIdentityEngine
         return new(shared, at, false, current.Any(x => x.StartsWith('F')));
     }
 }
+public interface IPositionHint
+{
+    Task<bool> Restore(string route, double position, double height, CancellationToken ct);
+}
 public interface IConversationAdapter
 {
     Task<Frame> ObserveAsync(string thread, CancellationToken ct);
@@ -62,6 +78,7 @@ public sealed class CoverageException(string reason) : Exception(reason);
 public sealed class ScanControl
 {
     public Func<int, CancellationToken, Task> Delay { get; init; } = Task.Delay;
+    public Func<int, CancellationToken, Task>? Settle;
     public volatile bool Paused;
     public volatile int Interval = 550;
     public async Task Wait(int ms, CancellationToken ct)

@@ -257,13 +257,18 @@ public class CoreTests : IDisposable
     {
         using var store = new Store(Db);
         var v = M(0) with { Kind = "voice" };
-        var frame = F(0, 4, true, true, true) with { Rows = [v, v, M(1) with { Kind = "voice" },
+        var frame = F(0, 4, true, true, true) with
+        {
+            Rows = [v, v, M(1) with { Kind = "voice" },
             M(2) with { Kind = "video-call" }, M(3) with { Kind = "missed-call" }, M(4),
-            M(5) with { Id = null, Kind = "audio-call" }] };
+            M(5) with { Id = null, Kind = "audio-call" }]
+        };
         var cp = await new Counter(new Fake(frame), store, Fast(), _ => { }).Run(Checkpoint.New(T), false, default);
         var a = Analytics.Compute(store, cp, false);
         Assert.Equal(3, cp.Total);
         Assert.Equal(2, cp.Mine);
+        Assert.Equal(2, cp.Voices);
+        Assert.Equal(2, cp.Calls);
         Assert.Equal(2, a.Types["voice"]);
         Assert.Equal(2, a.Events.Values.Sum());
         Assert.True(cp.Balanced);
@@ -299,6 +304,136 @@ public class CoreTests : IDisposable
         Assert.Equal(0, cp.Duplicates);
         Assert.Equal("COMPLETED", cp.State);
         Assert.Equal(M(999).Key, cp.Latest[^1]);
+    }
+    [Fact]
+    public void EncryptedTextIsOptionalAtomicAndRemovable()
+    {
+        using var db = new Store(Db);
+        var off = db.Commit(Checkpoint.New(T), [M(1)], []);
+        Assert.Empty(db.Messages(off.Id));
+        db.LogText = true;
+        var on = db.Commit(Checkpoint.New(T), [M(0), M(0), M(1) with { Kind = "audio-call" }], []);
+        Assert.Equal("private text", Assert.Single(db.Messages(on.Id)));
+        Assert.Throws<InvalidDataException>(() => db.Commit(on, [M(2), M(3) with { Kind = "invalid" }], []));
+        Assert.Single(db.Messages(on.Id));
+        db.Dispose();
+        foreach (var path in Directory.EnumerateFiles(folder)) Assert.DoesNotContain("private text", System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(path)));
+        using var reopened = new Store(Db) { LogText = true };
+        Assert.Single(reopened.Messages(on.Id));
+        reopened.DeleteMessages(on.Id);
+        Assert.Empty(reopened.Messages(on.Id));
+        Assert.Equal(1, reopened.Read(on.Id)!.Total);
+        var another = reopened.Commit(Checkpoint.New(T), [M(2)], []);
+        reopened.Forget(another.Id);
+        Assert.Empty(reopened.Messages(another.Id));
+    }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HybridVerifiesRolesAndLeavesSourceUntouched(bool conflict)
+    {
+        using var db = new Store(Db);
+        var archive = db.Commit(Checkpoint.New("export:demo", "Import") with { State = "COMPLETED" }, Rows(0, 5), []);
+        var seed = db.SeedHybrid(archive.Id, T);
+        var live = F(2, 6, true);
+        if (conflict) live.Rows[1] = M(3) with { Mine = true };
+        var result = await new Counter(new Fake(live), db, Fast(), _ => { }).Run(seed with { State = "COMPLETED" }, false, default, true);
+        Assert.Equal(conflict ? "STALLED" : "COMPLETED", result.State);
+        Assert.Equal(conflict ? 5 : 8, result.Total);
+        Assert.Equal(5, db.Read(archive.Id)!.Total);
+        if (!conflict) Assert.Equal(2, Analytics.Compute(db, result, false).People.Count);
+    }
+    [Fact]
+    public void RejectAmbiguousArchive()
+    {
+        using var db = new Store(Db);
+        var c = db.Commit(Checkpoint.New("export:demo", "Import") with { State = "COMPLETED" }, [M(1), M(2), M(3) with { Time = M(2).Time }], []);
+        Assert.Throws<InvalidDataException>(() => db.SeedHybrid(c.Id, T));
+    }
+    [Fact]
+    public async Task ResumeDoesNotHideLateInteriorRow()
+    {
+        using var db = new Store(Db);
+        var full = F(0, 10, true, true, true);
+        var rows = full.Rows.Where(x => x.Id != M(6).Id).ToArray();
+        var keys = rows.Select(x => x.Key).ToArray();
+        var c = db.Commit(Checkpoint.New(T), rows, keys, latest: keys);
+        var result = await new Counter(new Fake(full), db, Fast(), _ => { }).Run(c, false, default);
+        Assert.Equal("STALLED", result.State);
+        Assert.Equal(9, result.Total);
+    }
+    [Fact]
+    public async Task ObserverBudgetPreservesCoverage()
+    {
+        using var db = new Store(Db);
+        var end = F(10, 10, true);
+        var fake = new Fake(end, end, end, F(5, 10), F(0, 10, false, true, true));
+        var ctl = Fast();
+        int wakes = 0;
+        ctl.Settle = (ms, token) => { wakes++; return Task.CompletedTask; };
+        var cp = await new Counter(fake, db, ctl, _ => { }).Run(Checkpoint.New(T), false, default);
+        Assert.True(wakes >= 2);
+        Assert.Equal(20, cp.Total);
+        Assert.Equal(3, cp.Batches);
+        Assert.Equal(3, db.Read(cp.Id)!.Anchors!.Length);
+        Assert.Null(Analytics.Compute(db, cp, false).Summary.Anchors);
+    }
+    sealed class Jump(params Frame[] frames) : IPositionHint, IConversationAdapter
+    {
+        readonly Fake fake = new(frames);
+        public int Attempts;
+        public Task<Frame> ObserveAsync(string route, CancellationToken ct) => fake.ObserveAsync(route, ct);
+        public Task MoveAsync(string route, string action, CancellationToken ct) => fake.MoveAsync(route, action, ct);
+        public Task<bool> Restore(string route, double position, double height, CancellationToken ct)
+        {
+            Attempts++;
+            Assert.Equal(360, position);
+            Assert.Equal(720, height);
+            return Task.FromResult(true);
+        }
+    }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PositionHintRequiresIdentityProof(bool matches)
+    {
+        using var db = new Store(Db);
+        var end = F(3, 5, true) with { Position = 360, Height = 720 };
+        var jump = F(10, 5);
+        var f = new Jump(end, end, end, jump, matches ? F(0, 6, false, true, true) : jump);
+        var cp = await new Counter(f, db, Fast(), _ => { }).Run(Checkpoint.New(T), false, default);
+        Assert.Equal(1, f.Attempts);
+        Assert.Equal(matches ? "COMPLETED" : "STALLED", cp.State);
+        Assert.Equal(matches ? 8 : 5, cp.Total);
+        Assert.False(db.Has(cp.Id, M(10).Key));
+    }
+
+    [Theory]
+    [InlineData("missed-call")]
+    [InlineData("voice")]
+    public async Task ChangedTypeCannotSilentlyComplete(string kind)
+    {
+        using var db = new Store(Db);
+        var early = F(0, 10, true, true, true);
+        var final = F(0, 10, true, true, true);
+        final.Rows[3] = M(3) with { Kind = kind };
+        var result = await new Counter(new Fake(early, early, early, final), db, Fast(), _ => { }).Run(Checkpoint.New(T), false, default);
+        Assert.Equal("STALLED", result.State);
+    }
+    [Fact]
+    public async Task LateRowsAtEveryPosition()
+    {
+        using var store = new Store(Db);
+        foreach (int missing in Enumerable.Range(0, 9))
+        {
+            var whole = F(0, 10, true, true, true);
+            whole.Rows[7] = M(7) with { Kind = "voice" };
+            var early = whole with { Rows = whole.Rows.Where((_, i) => i != missing).ToArray() };
+            var cp = await new Counter(new Fake(early, early, early, whole), store, Fast(), _ => { }).Run(Checkpoint.New(T), false, default);
+            Assert.Equal("COMPLETED", cp.State);
+            Assert.Equal(10, cp.Total);
+            Assert.Equal(1, Analytics.Compute(store, cp, false).Types["voice"]);
+        }
     }
     [Fact]
     public async Task LongCallFreezesWithoutScrollingOrTimingOut()

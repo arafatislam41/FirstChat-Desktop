@@ -27,6 +27,12 @@ public static class Acceptance
             using var host = new Browser(true);
             var window = new Window { Width = 880, Height = 720, ShowInTaskbar = false, ShowActivated = false, Content = host.View };
             window.Show(); await host.Init(Path.Combine(Paths.Root, "Synthetic")); await host.FixturePage(Diagnostics.Fixture(100)); window.Hide();
+            var position = await host.ObserveAsync(Browser.Fixture, default);
+            if (!await host.Restore(Browser.Fixture, 100, position.Height, default) ||
+                await host.Restore(Browser.Fixture, 200, position.Height * 2, default))
+                throw new Exception("position hint");
+            await host.MoveAsync(Browser.Fixture, "latest", default);
+            Log("PASS bounded scroll hint");
             var res = await vm.Run(new(Browser.Fixture, "Count"), host, null, "");
             Log($"Browser {res?.Total} {res?.State} {res?.Mine}");
             if (res?.Total != 100 || res.Mine != 50 || res.State != "COMPLETED") throw new Exception("count");
@@ -54,6 +60,37 @@ public static class Acceptance
                 media.Rows.Count(x => x.Event) != 2 || media.Rows[5].Kind != "text")
                 throw new Exception("voice and call separation");
             Log("PASS voice players, call overlay, call cards, quoted audio and ordinary text");
+            if (media.Rows.Any(x => x.Text != null)) throw new Exception("unexpected text");
+            host.LogText = true;
+            if ((await host.ObserveAsync(Browser.Fixture, default)).Rows[5].Text != "Missed call") throw new Exception("logging not enabled");
+            host.LogText = false;
+            await host.View.ExecuteScriptAsync("document.querySelector('[data-message-id]').setAttribute('data-message-id','changed')");
+            await host.Settle(Browser.Fixture, 600, default);
+            var changed = await host.ObserveAsync(Browser.Fixture, default);
+            if (changed.Rows[0].Id != "changed" || changed.Rows.Any(x => x.Text != null)) throw new Exception("observer");
+            Log("PASS dynamic ID, default privacy and opt-in text");
+            using (var db = vm.Open())
+            {
+                var seedRows = Enumerable.Range(0, 6).Select(i => new Item("m" + i, i % 2 == 0 ? "You" : "Example", i % 2 == 0, 1700000000000L + i, "text", "example")).ToArray();
+                var original = db.Commit(Checkpoint.New("export:example", "Import") with { State = "COMPLETED" }, seedRows, []);
+                await host.FixturePage(Diagnostics.Fixture(10));
+                var combo = await vm.Run(new(Browser.Fixture, "Hybrid", original.Id), host, null, "");
+                if (combo?.Total != 10 || db.Read(original.Id)!.Total != 6) throw new Exception("hybrid");
+                var logged = await vm.Run(new(Browser.Fixture, "Live", LogText: true), host, null, "");
+                if (logged?.Total != 10 || db.Messages(logged.Id).Length != 10 || host.LogText) throw new Exception("journal");
+                db.DeleteMessages(logged.Id);
+                if (db.Messages(logged.Id).Length != 0) throw new Exception("clear text");
+                Log("PASS hybrid overlap, immutable export and protected log lifecycle");
+            }
+            await host.FixturePage(Diagnostics.Fixture(8));
+            var follow = vm.Run(new(Browser.Fixture, "Count", CatchUp: true), host, null, "");
+            for (int i = 0; i < 60 && vm.Last?.Total != 8 && !follow.IsCompleted; i++) await Task.Delay(100);
+            await host.View.ExecuteScriptAsync("""
+                (()=>{const newRow=log.lastElementChild.cloneNode(true);newRow.dataset.messageId="later";log.appendChild(newRow);})()
+                """);
+            var updated = await follow;
+            if (updated?.State != "COMPLETED" || updated.Total != 9) throw new Exception("new message reconciliation");
+            Log("PASS post-scan catch-up");
             using var reader = new StreamReader(typeof(Shell).Assembly.GetManifestResourceStream("search-fixture.html")!);
             await host.FixturePage(await reader.ReadToEndAsync());
             var work = vm.Run(new(Browser.Fixture, "custom", Words: "Hello"), host, null, "");

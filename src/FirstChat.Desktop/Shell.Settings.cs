@@ -61,7 +61,7 @@ public sealed partial class Shell
     }
     void Privacy()
     {
-        Section("Privacy on this PC", "এই পিসিতে গোপনীয়তা", Note(L("Conversation routes and checkpoints use Windows data protection. Message bodies are not saved by the scanner. The browser maintains its own cache. Reports you export remain on disk.", "চ্যাটের ঠিকানা ও চেকপয়েন্ট Windows সুরক্ষায় থাকে। স্ক্যানার বার্তার লেখা সংরক্ষণ করে না। ব্রাউজারের ক্যাশ ও আপনার রিপোর্ট আলাদা।")),
+        Section("Privacy on this PC", "এই পিসিতে গোপনীয়তা", Note(L("Conversation routes and checkpoints use Windows data protection. Text logging is off by default. Opt-in logs use Windows protection. The browser maintains its own cache. Reports you export remain on disk.", "চ্যাটের ঠিকানা ও চেকপয়েন্ট Windows সুরক্ষায় থাকে। অনুমতি দিলে Windows সুরক্ষায় বার্তার লেখা রাখা হয়। ব্রাউজারের ক্যাশ ও আপনার রিপোর্ট আলাদা।")),
         Toggle(L("Save participant names for new scans using Windows protection", "নতুন স্ক্যানে সুরক্ষিতভাবে নাম রাখুন"), opt.Names, x => opt.Names = x),
         Note(L("Scan retention at next launch", "পরের বার চালুর সময় সংরক্ষণের মেয়াদ")), Choice(["7 days", "30 days", "90 days", "Keep until removed"], Array.IndexOf(new[] { 7, 30, 90, 0 }, opt.Days), i => opt.Days = new[] { 7, 30, 90, 0 }[i]));
         Section("Local controls", "স্থানীয় নিয়ন্ত্রণ", Row(B(L("Clear all history", "ইতিহাস মুছুন"), () =>
@@ -71,7 +71,7 @@ public sealed partial class Shell
     }
     void About()
     {
-        Section("FirstChat Desktop", "ফার্স্টচ্যাট ডেস্কটপ", T("v1.0.0-beta.2   ·   Windows x64   ·   MIT", 16, Accent, true),
+        Section("FirstChat Desktop", "ফার্স্টচ্যাট ডেস্কটপ", T("v1.0.0-beta.3   ·   Windows x64   ·   MIT", 16, Accent, true),
         Note("Md. Arafat Islam   /   arafatislam41"), Note(L("Independent application. Not affiliated with Meta. Use only with permission. The earliest available record may not be the first ever sent.", "এটি Meta-এর পণ্য নয়। অনুমোদিত চ্যাট ব্যবহার করুন। প্রাপ্ত প্রথম বার্তাটি প্রকৃত প্রথম বার্তা নাও হতে পারে।")),
         B(L("Open data folder", "ডেটা ফোল্ডার"), () => External(Paths.Root)));
     }
