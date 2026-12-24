@@ -76,7 +76,7 @@ Use only conversations you have permission to process. Sign in on the provider p
 
 | Test | Result |
 | --- | --- |
-| Local beta 3 suite | 80 passed, 0 failed |
+| Local beta 3 suite | 82 passed, 0 failed |
 | Delayed rows | All nine positions tested returned 10 of 10, including both voice messages |
 | Repeated interruption fixture | 1,000 messages, five jumps and calls, no duplicate count |
 | Beta 3 portable WebView2 test | Voice players, call dialog, quoted audio, count and report export passed |

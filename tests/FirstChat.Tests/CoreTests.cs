@@ -467,6 +467,23 @@ public class CoreTests : IDisposable
         Assert.Equal(senderChanged ? 0 : 1, cp.Voices);
         Assert.Equal(8, cp.Total);
     }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResumeHandlesRemountedOrDelayedPlayers(bool alreadyCounted)
+    {
+        using var db = new Store(Db);
+        var plain = F(0, 8, true, true, true);
+        var players = F(0, 8, true, true, true);
+        for (int i = 1; i <= 6; i++) players.Rows[i] = M(i) with { Kind = "voice" };
+        var keys = plain.Rows.Select(r => r.Key).ToArray();
+        var saved = db.Commit(Checkpoint.New(T), alreadyCounted ? players.Rows : plain.Rows, keys, latest: keys);
+        var feed = alreadyCounted ? new Fake(plain, plain, plain, players) : new Fake(players);
+        var result = await new Counter(feed, db, Fast(), _ => { }).Run(saved, false, default);
+        Assert.Equal("COMPLETED", result.State);
+        Assert.Equal(6, result.Voices);
+        Assert.Equal(8, result.Total);
+    }
     [Fact]
     public async Task TransientNavigationWindowDoesNotReplaceSavedCutoff()
     {

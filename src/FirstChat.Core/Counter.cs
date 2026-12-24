@@ -130,6 +130,16 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     {
                         var row = rows[conflict];
                         var prior = priorRoles[row.Key];
+                        // A virtualized player can disappear and remount after resume.
+                        // Reuse an exact persisted role/event/voice match without writing twice.
+                        if (row.Stable && row.Role != 0 && prior.Role == row.Role && !prior.Event &&
+                            row.Kind == "voice" && store.Disagreement(cp.Id, row, false) == null)
+                        {
+                            priorRoles[row.Key] = (row.Role, false, "voice");
+                            roleMismatch = null;
+                            conflictBudget = 0;
+                            continue;
+                        }
                         string proof = row.Key + row.Role + row.Kind;
                         if (++conflictBudget > 12) return Finish(Stage.STALLED, "Unstable message evidence");
                         if (roleMismatch != proof) mismatchReads = 0;
@@ -332,6 +342,7 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                             if (!incremental && mismatchReads >= 3 && changed.Reason == "voice classification" &&
                                store.ConfirmVoice(cp, changed.Row) is { } corrected)
                             {
+                                conflictBudget = 0;
                                 cp = corrected;
                                 roleMismatch = null;
                                 continue;

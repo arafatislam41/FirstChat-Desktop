@@ -20,7 +20,7 @@ History shows the oldest dated message available. The actual resume boundary use
 
 ## Verification
 
-All 80 local tests passed. A synthetic thread with five interruptions finished at 1,000 of 1,000 messages with no duplicate count. The extracted portable app passed synthetic WebView2, export and navigation checks. Live calls and an in-place installer upgrade over an earlier beta have not been verified.
+All 82 local tests passed. A synthetic thread with five interruptions finished at 1,000 of 1,000 messages with no duplicate count. The extracted portable app passed synthetic WebView2, export and navigation checks. Live calls and an in-place installer upgrade over an earlier beta have not been verified.
 
 ## Recovery in practice
 
