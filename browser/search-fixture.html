@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><style>
+body{font:16px system-ui;background:#f6f8fa;display:grid;grid-template-columns:55% 40%;gap:3%;margin:3%}
+section,aside{height:72vh;background:white;overflow:auto;padding:16px}input{width:90%;padding:10px}
+[role=button],[aria-label^="Message sent"]{padding:20px;background:#eff6fd;margin:8px 0;border-radius:12px}
+abbr{float:right} header{text-align:center}
+</style>
+<main><h2>Synthetic conversation</h2><section role="log"><div data-message-id="unique" data-is-self="true" aria-label="Message sent January 3, 2024, 11:55 AM by Example">Recent</div></section><div contenteditable="true" role="textbox"></div></main>
+<aside><div id="panel"><div><input aria-label="Search in conversation"></div><div id="results"></div><span role="status" id="marker"></span></div></aside>
+<script>
+const input=document.querySelector('input'),log=document.querySelector('section')
+window.queries=[]
+input.onkeydown=e=>{
+ if(e.key!=='Enter'||!input.value)return
+ const word=input.value
+ queries.push(word)
+ results.replaceChildren(); marker.textContent="Loading";const sequence=queries.length
+ function add(year){
+ if(input.value!==word)return
+ const row=document.createElement('div')
+ row.role='button'
+ row.innerHTML='<div role="heading">Test</div><div role="group"><abbr>January 2, '+year+'</abbr><span></span></div>'
+ row.querySelector('span').textContent=word
+ row.onclick=()=>{
+ log.innerHTML='<header><img width="60" height="60" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E"><h3>Conversation began</h3><p>Messages and calls are secured with end-to-end encryption</p></header><div aria-label="Message sent January 2, '+year+', 10:15 AM by Example"></div><div style="height:110vh"></div>'
+ log.querySelector('div').textContent=word
+ log.scrollTop=40
+ }
+ results.append(row)
+ }
+ setTimeout(()=>add(2021),120)
+ setTimeout(()=>{if(sequence===queries.length){add(2023);add(2023);marker.textContent="3 results"}},350)
+}
+</script>

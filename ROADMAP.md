@@ -1,0 +1,12 @@
+# FirstChat Desktop · delivery gates
+- [x] 0. Win11 x64, PowerShell 7, user SDK 10, WebView2 runtime, Inno Setup, disk and permissions. Extension f5141f4 is read-only.
+- [x] Separate WPF workspace, profile, manual authentication and explicit selection
+- [x] Sequential counter, SQLite, storage recovery tests and tray controls
+- [x] Synthetic search, reports, queue and local import
+- [x] Benchmarks, privacy notes, package tests and documentation
+- [x] Limited live count, pause and resume in a user-selected chat
+- [ ] Resolve live search result detection, then verify date targeting and keyword exhaustion
+- [ ] Compare an entire authorized thread and media breakdown to independent ground truth
+- [ ] Verify real interruption recovery, notifications and multi-hour responsiveness
+- [ ] Test clean Windows environments, code signing, upgrade path and remote CI
+- [x] Obtain authorization for public GitHub beta distribution

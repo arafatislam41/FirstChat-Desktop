@@ -1,0 +1,11 @@
+bin/
+obj/
+artifacts/
+*.db*
+*.user
+.vs/
+node_modules/
+*.log
+profile/
+*.pfx
+.env

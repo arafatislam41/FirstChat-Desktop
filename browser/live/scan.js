@@ -1,0 +1,100 @@
+
+import { isReelLink } from '../analytics/count-policy.js';
+
+import { parseTimestampEvidence } from '../core/date-evidence.js';
+
+const messageLabel =
+  '[aria-label^="Enter, মেসেজ পাঠানো"],[aria-label^="Enter, Message sent "],[aria-label^="Message sent "],[aria-label^="মেসেজ পাঠানো"]';
+const selector = '[data-message-id],' + messageLabel;
+function messageContainer(label, log) {
+  if (label.hasAttribute('data-message-id')) return label;
+  for (let p = label.parentElement; p && p !== log; p = p.parentElement) {
+    if (p.hasAttribute('data-message-id')) return p;
+    if (p.querySelectorAll(messageLabel).length !== 1) break;
+    const ids = p.querySelectorAll('[data-message-id]');
+    if (ids.length === 1) return ids[0];
+    if (ids.length > 1) break;
+  }
+  return label;
+}
+export function readBatch(log) {
+  const rows = [...log.querySelectorAll(selector)].filter(
+    (n) =>
+      !n.parentElement?.closest(selector) &&
+      !n.closest('blockquote,[data-quoted-message],[aria-hidden=true],[role=separator],[role=progressbar]') &&
+      n.getClientRects().length,
+  );
+  // Pair accessibility controls only with their own bubble. An adjacent
+  // unlabelled photo or shared post is still a separate message.
+  const pairs = new Map();
+  const mounted = new Set(rows);
+  for (const row of rows) {
+    if (!row.matches?.(messageLabel)) continue;
+    const bubble = messageContainer(row, log);
+    if (bubble !== row && mounted.has(bubble)) pairs.set(bubble, row);
+  }
+  const paired = new Set(pairs.values());
+  return rows
+    .filter((n) => !paired.has(n))
+    .map((node) => {
+      const labelled =
+        pairs.get(node) ||
+        (node.matches?.(messageLabel) ? node : node.querySelector(messageLabel) || node);
+      const label = labelled.getAttribute('aria-label') || '';
+      const sender =
+        node.getAttribute('data-sender') ||
+        label.match(/^(?:Enter,\s*)?Message sent [^\n]*? by ([^:\n]{1,100})(?::|$)/i)?.[1]?.trim() || label.match(/(?:প্রেরক|পাঠিয়েছেন|পাঠিয়েছেন)\s+([^:\n]{1,100})(?::|$)/u)?.[1]?.trim();
+      const time = node.querySelector('time[datetime]')?.dateTime || label.split(/ by /i, 1)[0];
+      const timestamp = parseTimestampEvidence(time)?.timestamp;
+      const links = [
+        ...(node.matches?.('a[href]') ? [node] : []),
+        ...Array.from(node.querySelectorAll?.('a[href]') || []),
+      ]
+        .filter((a) => !a.closest('[aria-hidden=true]'))
+        .map((a) => a.getAttribute('href') || '');
+      const reel = links.some((x) => isReelLink(x) || /^\/(?:share\/r|reels?)\/[\w-]+/i.test(x));
+      const link = links.some(
+        (x) =>
+          /^https?:\/\//i.test(x) &&
+          !/^https?:\/\/(?:\w+\.)?facebook\.com\/(?:photo|messages|profile\.php|people)(?:[.?/]|$)/i.test(
+            x,
+          ),
+      );
+      const type = reel
+        ? 'reel'
+        : node.getAttribute('data-message-type') ||
+          (link
+            ? 'link'
+            : node.querySelector('video')
+              ? 'video'
+              : node.querySelector('audio')
+                ? 'audio'
+                : node.querySelector('img[alt="Sticker"]')
+                  ? 'sticker'
+                  : node.querySelector(
+                        'img[alt="Photo" i],img[alt="ছবি"],img[alt^="May be an image" i],a[href*="/photo"] img',
+                      )
+                    ? 'photo'
+                    : 'text');
+      return {
+        id: node.getAttribute('data-message-id') || undefined,
+        sender:
+          node.getAttribute('data-is-self') === 'true' || /^(you|আপনি)$/i.test(sender || '')
+            ? 'You'
+            : sender,
+        timestamp,
+        type,
+        hint:node.hasAttribute?.("data-forwarded")?"forwarded":node.hasAttribute?.("data-edited")?"edited":node.querySelector("blockquote,[data-quoted-message]")?"reply":node.querySelector("a[download]")?"file":links.some(h=>/\/posts\//.test(h))?"post":node.querySelector('img[alt="GIF" i]')?"gif":null,
+        media:node.getAttribute("data-message-id")?null:[type,node.querySelectorAll("img,video,audio").length,links.length].join("-"),
+        ...{
+          link: { share: {} },
+          reel: { reel: true },
+          photo: { photos: [{}] },
+          video: { videos: [{}] },
+          audio: { audio_files: [{}] },
+          sticker: { sticker: {} },
+        }[type],
+        content: node.innerText || label.match(/ by [^:\n]+:\s*([\s\S]*)/i)?.[1] || undefined,
+      };
+    });
+}

@@ -1,0 +1,68 @@
+[
+  {
+    "expected": 1000,
+    "actual": 1000,
+    "missing": 0,
+    "wrong": 0,
+    "duplicates": 10,
+    "elapsedMs": 248,
+    "cpuMs": 187,
+    "peakWorkingSet": 39424000,
+    "dbBytes": 345896
+  },
+  {
+    "expected": 10000,
+    "actual": 10000,
+    "missing": 0,
+    "wrong": 0,
+    "duplicates": 100,
+    "elapsedMs": 525,
+    "cpuMs": 453,
+    "peakWorkingSet": 64536576,
+    "dbBytes": 7612496
+  },
+  {
+    "expected": 100000,
+    "actual": 100000,
+    "missing": 0,
+    "wrong": 0,
+    "duplicates": 1000,
+    "elapsedMs": 7267,
+    "cpuMs": 6578,
+    "peakWorkingSet": 68362240,
+    "dbBytes": 31023016
+  },
+  {
+    "expected": 500000,
+    "actual": 500000,
+    "missing": 0,
+    "wrong": 0,
+    "duplicates": 5000,
+    "elapsedMs": 53938,
+    "cpuMs": 43125,
+    "peakWorkingSet": 70111232,
+    "dbBytes": 125369536
+  },
+  {
+    "expected": 1000000,
+    "actual": 1000000,
+    "missing": 0,
+    "wrong": 0,
+    "duplicates": 10000,
+    "elapsedMs": 124605,
+    "cpuMs": 98546,
+    "peakWorkingSet": 70234112,
+    "dbBytes": 238937304
+  },
+  {
+    "expected": 1100000,
+    "actual": 1100000,
+    "missing": 0,
+    "wrong": 0,
+    "duplicates": 11000,
+    "elapsedMs": 144717,
+    "cpuMs": 115000,
+    "peakWorkingSet": 70086656,
+    "dbBytes": 262039248
+  }
+]

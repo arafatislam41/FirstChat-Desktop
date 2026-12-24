@@ -1,0 +1,33 @@
+name: Windows beta
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run build
+      - run: dotnet build FirstChat.Desktop.sln -c Release
+      - run: dotnet test FirstChat.Desktop.sln -c Release --no-build
+      - name: Build local packages
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.4.3 -y
+          }
+          ./scripts/package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-beta
+          path: |
+            artifacts/FirstChat-Desktop*.exe
+            artifacts/FirstChat-Desktop*.zip
+            artifacts/SHA256SUMS.txt
