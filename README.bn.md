@@ -2,7 +2,15 @@
 
 Windows ১০/১১ x64-এর জন্য স্বতন্ত্র অ্যাপ। নির্মাতা Md. Arafat Islam। এটি Meta বা Facebook-এর নিজস্ব সফটওয়্যার নয়।
 
-স্থানীয় বেটা ২ · Windows x64 · স্বাক্ষরবিহীন পরীক্ষামূলক সংস্করণ
+**[ইনস্টলার](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.2/FirstChat-Desktop-Setup-v1.0.0-beta.2-x64.exe) · [পোর্টেবল ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.2/FirstChat-Desktop-v1.0.0-beta.2-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.2/SHA256SUMS.txt) · [রিলিজ নোট](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.2)**
+
+## বেটা ১ থেকে আপডেট
+
+১. চলমান কাজ থাকলে **Stop & save** চাপুন। ট্রে থেকে **Exit** দিয়ে অ্যাপ বন্ধ করুন।
+২. বেটা ২-এর Setup চালান অথবা পোর্টেবল ZIP নতুন ফোল্ডারে সম্পূর্ণ এক্সট্র্যাক্ট করুন। দুটো সংস্করণ একসঙ্গে চালাবেন না।
+৩. আগের কাজ রাখতে স্থানীয় ডেটা মুছবেন না। **History** থেকে সঠিক চ্যাট ও গণনা বেছে **Resume** চাপুন। আগের আইডি না মিললে আলাদা করে পূর্ণ গণনা শুরু করুন। দুটি আংশিক ফল যোগ করবেন না।
+
+বেটা ২ স্বাক্ষরবিহীন। বেটা ১-এর ওপর সরাসরি ইনস্টল করে পরীক্ষা করা হয়নি।
 
 ![কৃত্রিম ডেটায় বাংলা ইন্টারফেস](assets/bengali.png)
 

@@ -1,10 +1,16 @@
-# 1.0.0-beta.2 · Local build
+# 1.0.0-beta.2 · [Windows prerelease](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.2)
 
 - Count recognized voice notes once per stable message ID. Separate recognized calls from messages and wait through detected call dialogs.
 - Freeze the newest visible message at the first usable bottom frame. Use Update new messages after completion for subsequent arrivals.
 - Verify ordered overlap at the oldest counted edge. On a gap, pause additions, retry locally, then seek the saved edge automatically. Unresolved gaps leave a partial result.
 - Reject stale checkpoint saves. Show the oldest available message date alongside saved progress.
 - Full scans now require stable IDs. Layouts that previously produced uncertain totals can stall earlier.
+
+- Recognize additional voice-note fields in local JSON exports. Ignore quoted voice players in replies.
+- Verify the latest and oldest saved IDs when writing progress. Commit counts and checkpoints together in SQLite.
+- Exercise repeated scroll jumps, call interruptions, restart recovery and multi-window updates in the expanded 60-test suite.
+
+[Upgrade guide](docs/INSTALL.md#upgrade-from-beta-1) · [Full comparison](https://github.com/arafatislam41/FirstChat-Desktop/compare/v1.0.0-beta.1...v1.0.0-beta.2)
 
 # 1.0.0-beta.1
 

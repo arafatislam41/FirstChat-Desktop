@@ -10,12 +10,12 @@
 ![Windows](https://img.shields.io/badge/Windows-x64-0078d4)
 ![.NET](https://img.shields.io/badge/.NET-10-512bd4)
 [![License](https://img.shields.io/badge/license-MIT-168272)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.0--beta.1-orange)](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.1)
+[![Version](https://img.shields.io/badge/version-1.0.0--beta.2-orange)](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.2)
 ![Downloads](https://img.shields.io/github/downloads/arafatislam41/FirstChat-Desktop/total)
 
-The working tree contains beta 2 recovery changes. The published downloads below are beta 1.
+**Beta 2 · [What changed](docs/RELEASE.md) · [Upgrade from Beta 1](docs/INSTALL.md#upgrade-from-beta-1)**
 
-**[Download installer](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.1/FirstChat-Desktop-Setup-v1.0.0-beta.1-x64.exe) · [Portable ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.1/FirstChat-Desktop-v1.0.0-beta.1-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.1/SHA256SUMS.txt)**
+**[Download installer](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.2/FirstChat-Desktop-Setup-v1.0.0-beta.2-x64.exe) · [Portable ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.2/FirstChat-Desktop-v1.0.0-beta.2-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.2/SHA256SUMS.txt)**
 
 [বাংলা নির্দেশিকা](README.bn.md) · [Installation](docs/INSTALL.md) · [Known limitations](docs/RELEASE.md) · [Privacy](PRIVACY.md)
 
@@ -24,9 +24,19 @@ The working tree contains beta 2 recovery changes. The published downloads below
 FirstChat Desktop counts individual messages in a conversation you select. Compare sender totals, explore activity by date and save a report on your PC. The app uses its own browser profile and works independently of the Chrome extension.
 
 > [!IMPORTANT]
-> **Beta for personal analysis.** Local tests passed for counting, tray operation and exports. The live scan covered part of one conversation. Search stalled on that layout. Check coverage before relying on totals or dates. The Windows binaries are unsigned.
+> **Beta for personal analysis.** Local tests passed for counting, tray operation and exports. The Beta 1 live scan covered part of one conversation. Search stalled on that layout. Check coverage before relying on totals or dates. The Windows binaries are unsigned.
 
 ![Dashboard with synthetic data](assets/dashboard.png)
+
+## What happens when a scan is interrupted?
+
+| During a full count | Beta 2 behavior |
+| --- | --- |
+| A new message arrives | The scan keeps its original cutoff. Choose **Update new messages** after completion to include later arrivals. |
+| A recognized call dialog appears | The app waits without scrolling or increasing the count. Call records are separate from messages. |
+| A voice player appears more than once | One stable message ID contributes one message. Separate sends with distinct IDs count separately. |
+| The page jumps to another position | The total stays fixed while FirstChat checks the saved messages in order. If the IDs cannot be verified, the task stops at **STALLED**. |
+| You restart the app | Choose **History → Resume** for the saved session. Reaching the last verified position may require scrolling again. |
 
 ## What you can do
 
@@ -59,10 +69,11 @@ Use only conversations you have permission to process. Sign in on the provider p
 | --- | --- |
 | Local beta 2 suite | 60 passed, 0 failed |
 | Repeated interruption fixture | 1,000 messages, five jumps and calls, no duplicate count |
-| Synthetic storage benchmark | Up to 1,100,000 records, no detected count or sender mismatch |
-| Hidden WebView2 fixture | 70,980 of 70,980 records in 30 minutes |
-| Windows 11 x64 packaging | Setup, reinstall, uninstall and portable launch passed |
-| Live Messenger | Partial background count and pause/resume verified. Full accuracy remains unverified. |
+| Beta 2 portable WebView2 test | Voice players, call dialog, quoted audio, count and report export passed |
+| Beta 1 synthetic storage benchmark | Up to 1,100,000 records, no detected count or sender mismatch |
+| Beta 1 hidden WebView2 fixture | 70,980 of 70,980 records in 30 minutes |
+| Beta 1 Windows 11 x64 packaging | Setup, reinstall, uninstall and portable launch passed |
+| Beta 1 live Messenger | Partial background count and pause/resume verified. Full accuracy remains unverified. |
 
 These benchmarks exclude live network delays. All screenshots use synthetic records. [Test methods](docs/TESTING.md) · [Raw benchmark data](docs/performance.json) · [Roadmap](ROADMAP.md)
 

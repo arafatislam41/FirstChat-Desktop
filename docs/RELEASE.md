@@ -1,14 +1,26 @@
-# 1.0.0-beta.1 · Windows x64
+# 1.0.0-beta.2 · Windows x64
 
-[Download the unsigned Windows beta](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.1). The update client depends on a future matching GitHub release with a digest. SHA-256 checks file integrity, not publisher identity.
+[Download the unsigned Windows beta](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.2). The update client checks GitHub release metadata on request. SHA-256 checks file integrity, not publisher identity.
 
 Includes embedded Messenger, message counting, checkpoint history, optional JSON import, search and date tools, queue controls, tray operation and five local report formats. Read [installation](INSTALL.md) and [test evidence](TESTING.md).
+
+## Beta 2 changes
+
+A full count fixes its newest message at the first usable bottom position. For example, if 20 new messages arrive after the scan starts, let it complete, then use **Update new messages**. The update verifies the previous newest IDs before adding newer records. It does not revisit old edits or deletions.
+
+Recognized voice notes count once per stable ID. Recognized calls stay in the event breakdown. During a detected call dialog the app waits. If the scroll position changes, it checks the oldest saved edge, retries, then searches for that edge again without adding messages along the way. The retry budget resets after verified progress.
+
+History shows the oldest dated message available. The actual resume boundary uses ordered ID hashes. Stale saves cannot replace a newer count or changed boundary. An unresolved gap preserves the partial count. [Recovery steps](TROUBLESHOOTING.md) · [Upgrade guide](INSTALL.md#upgrade-from-beta-1)
+
+## Verification
+
+All 60 local tests passed. A synthetic thread with five interruptions finished at 1,000 of 1,000 messages with no duplicate count. The extracted portable app passed synthetic WebView2, export and navigation checks. Live calls and an in-place installer upgrade from Beta 1 have not been verified.
 
 ## Known limitations
 
 - Only rendered history is accessible. Deleted, inaccessible, encrypted or unsynced history may be absent. A partial task can contain valid records without covering every message.
-- Search stalled on the tested live layout. Do not rely on the first-message or date finder until results can be verified. A successful fixture does not establish live compatibility.
-- Layout, account, region and language changes affect labels, timestamps and sender attribution. Ambiguous repeated messages without stable IDs require review. Charts use available timestamp metadata.
+- Search stalled on the live layout tested with Beta 1. Do not rely on the first-message or date finder until results can be verified. A successful fixture does not establish live compatibility.
+- Layout, account, region and language changes affect labels, timestamps and sender attribution. Full scans stop if stable message IDs remain unavailable. Charts use available timestamp metadata.
 - The app must stay running and Windows awake. Notifications depend on Windows settings. The queue and resume workflow need user oversight after interruption.
 - Portable mode uses the normal per-user data directory. No password-protected archive extraction, account recovery or PIN automation. Some technical status labels remain English.
 - Production qualification requires a longer supervised live comparison, interruption tests and signed distribution.
