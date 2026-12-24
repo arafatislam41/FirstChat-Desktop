@@ -139,6 +139,9 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                             if (row.Kind == "voice" && prior.Role == row.Role && !prior.Event &&
                                 store.ConfirmVoice(cp, row) is { } fixedVoice)
                             {
+                                // A persisted promotion resolves one distinct ID. Limit consecutive
+                                // inconclusive reads, even when several players mount together.
+                                conflictBudget = 0;
                                 cp = fixedVoice;
                                 priorRoles[row.Key] = (row.Role, false, "voice");
                                 roleMismatch = null;

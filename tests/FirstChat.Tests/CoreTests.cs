@@ -435,18 +435,20 @@ public class CoreTests : IDisposable
         Assert.Equal(26, result.Total);
     }
 
-    [Fact]
-    public async Task ConfirmedVoiceChangesTypeWithoutChangingTheTotal()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(6)]
+    public async Task ConfirmedVoiceChangesTypeWithoutChangingTheTotal(int players)
     {
         using var db = new Store(Db);
         var early = F(0, 10, true, true, true);
         var full = F(0, 10, true, true, true);
-        full.Rows[4] = M(4) with { Kind = "voice" };
+        for (var i = 4; i < 4 + players; i++) full.Rows[i] = M(i) with { Kind = "voice" };
         var result = await new Counter(new Fake(early, early, early, full), db, Fast(), _ => { }).Run(Checkpoint.New(T), false, default);
         Assert.Equal("COMPLETED", result.State);
         Assert.Equal(10, result.Total);
-        Assert.Equal(1, result.Voices);
-        Assert.Equal(1, Analytics.Compute(db, result, false).Types["voice"]);
+        Assert.Equal(players, result.Voices);
+        Assert.Equal(players, Analytics.Compute(db, result, false).Types["voice"]);
         Assert.Null(db.ConfirmVoice(result, full.Rows[4]));
     }
 
