@@ -79,9 +79,9 @@ internal static class FieldTest{
         ctrl.Settle=(ms,ct)=>host.Settle(selected,ms,ct,ctrl.CanPollEarly);
         int reads=0;
         var cp=await new Counter(host,db,ctrl,p=>{
-            if(++reads%40==0 || p.Session.State=="STALLED" || p.Detail.StartsWith("Review stopped:"))
+            if(++reads%40==0 || p.Session.State=="STALLED")
                 Log($"phase={p.Session.State} total={p.Session.Total} pending={p.Session.Awaiting} "+
-                    (p.Detail.StartsWith("Rechecking saved range ") || p.Detail.StartsWith("Review stopped:") || p.Session.State=="STALLED" ? p.Detail : ""));
+                    (p.Detail.StartsWith("Rechecking saved range ") || p.Session.State=="STALLED" ? p.Detail : ""));
             if(p.Session.Total>=cap)stop.Cancel();
         }).Run(start,false,stop.Token);
         if(db.Messages(cp.Id).Length!=0 || !db.MatchesTotals(cp) || !cp.Balanced)

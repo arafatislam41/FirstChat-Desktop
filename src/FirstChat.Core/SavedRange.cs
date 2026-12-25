@@ -1,128 +1,101 @@
 namespace FirstChat;
 
-// Recheck the exact closed interval [oldest saved ID, original cutoff].
-// This adapter never writes to the source session. Its temporary counter has
-// a different session and cannot certify the beginning of the actual chat.
+// Compare the closed interval [oldest saved ID, original cutoff]. Never use
+// scroll coordinates, elapsed time or a second running count as evidence.
 internal sealed class SavedRange(IConversationAdapter source, Store original, Checkpoint saved, ScanControl control)
-    : IConversationAdapter, IPositionHint
 {
     internal sealed record Result(Item[] Additions, string[] Edge, string[] Tip);
+    sealed record Claim(string Right, Item[] Items, string Signature, int Reads);
     readonly Dictionary<string,(int Role,string Who,bool Event)> expected = original.SavedIdentities(saved.Id);
     readonly HashSet<string> required = new(saved.Review ?? []);
-    sealed record Claim(string Right, Item[] Items, string Signature, int Reads);
     readonly Dictionary<string,Claim> claims = new();
-    readonly HashSet<string> visited = new();
-    readonly Dictionary<string, List<(int Window,int Offset)>> order = BuildOrder(saved);
-    bool started, reached, positioned, reordered;
-    static Dictionary<string, List<(int Window,int Offset)>> BuildOrder(Checkpoint cp)
-    {
-        var map = new Dictionary<string, List<(int,int)>>();
-        string[][] windows = [cp.Previous, cp.Latest, ..cp.Anchors ?? []];
-        for (int i=0;i<windows.Length;i++)
-        for (int j=0;j<windows[i].Length;j++)
-        {
-            string key = windows[i][j];
-            if (!map.TryGetValue(key,out var positions)) map[key]=positions=[];
-            positions.Add((i,j));
-        }
-        return map;
-    }
-    int attempts;
+    readonly Dictionary<string,HashSet<string>> next = new();
+    readonly string oldest = saved.Previous[0], newest = saved.Latest[^1];
     public string Failure { get; private set; } = "Saved history differs. Retry this scan or run a separate recount.";
     Result? Stop(string reason)
     {
         Failure=reason;
         return null;
     }
-    Action<int,int,string[]>? progress;
-
-    public async Task<Result?> Verify(CancellationToken ct, Action<int,int,string[]> report)
+    bool Matches(Item row)
     {
-        if (expected.Count==0 || !expected.ContainsKey(saved.Latest[^1]) || !expected.ContainsKey(saved.Previous[0]))
-            return null;
-        progress = report;
-        using var temp = new Store(":memory:");
-        var seed = Checkpoint.New(saved.Thread) with { ParticipantScope=saved.ParticipantScope ?? saved.Id };
-        var interval = await new Counter(this,temp,control,p=>{
-            if (p.Session.State=="STALLED") Detail = p.Detail;
-        }).Run(seed,false,ct);
-        ct.ThrowIfCancellationRequested();
-        if (reordered) return Stop("Saved message order changed. Keep this result and recount separately.");
-        if (!reached || interval.State!="COMPLETED" || !temp.MatchesTotals(interval))
-            return Stop("Could not validate the saved range. Retry in the original chat.");
-        var observed = temp.SavedIdentities(interval.Id);
-        if (expected.Keys.Any(key=>!observed.ContainsKey(key)))
-            return Stop("Some saved messages are unavailable. The original total was preserved.");
-        if (expected.Any(pair => observed[pair.Key]!=pair.Value))
-            return Stop("Sender or event changed. Keep this result and recount separately.");
-        var additions = new Dictionary<string,Item>();
-        foreach (var claim in claims.Values)
+        if (!expected.TryGetValue(row.Key,out var prior)) return true;
+        string who = row.Role switch { 0 => "unknown", 1 => "self", _ => row.Sender! };
+        return prior == (row.Role, Token.Hash((saved.ParticipantScope ?? saved.Id)+":"+who), row.Event);
+    }
+
+    // Virtualized windows sometimes lose the first row but still share a
+    // stretch of the same timeline. Retain every observed precedence. A
+    // missing link, a cycle or multiple valid orders cannot certify the range.
+    Dictionary<string,int>? UniqueOrder()
+    {
+        var degree=next.Keys.ToDictionary(k=>k,_=>0);
+        foreach(var following in next.Values)
+            foreach(var key in following) degree[key]++;
+        var ready=new Queue<string>(degree.Where(p=>p.Value==0).Select(p=>p.Key));
+        var rank=new Dictionary<string,int>();
+        while(ready.Count==1)
         {
-            foreach (var row in claim.Items)
-                if (claim.Reads<2 || row.Role==0 || !additions.TryAdd(row.Key,row))
+            var key=ready.Dequeue();
+            rank.Add(key,rank.Count);
+            foreach(var other in next[key])
+                if(--degree[other]==0) ready.Enqueue(other);
+        }
+        if(rank.Count!=expected.Count || rank[oldest]!=0 || rank[newest]!=rank.Count-1) return null;
+        string[][] windows=[saved.Previous,saved.Latest,..saved.Anchors ?? []];
+        foreach(var window in windows)
+        {
+            int previous=-1;
+            foreach(var key in window)
+            {
+                if(!rank.TryGetValue(key,out int position) || position<=previous) return null;
+                previous=position;
+            }
+        }
+        return rank;
+    }
+
+    Result? Confirm()
+    {
+        if(next.Count!=expected.Count)
+            return Stop("Some saved messages are unavailable. The original total was preserved.");
+        var rank=UniqueOrder();
+        if(rank==null)
+            return Stop("Saved message order changed. Keep this result and recount separately.");
+        var additions=new Dictionary<string,Item>();
+        foreach(var (left,claim) in claims)
+        {
+            if(claim.Reads<2 || rank[claim.Right]!=rank[left]+1)
+                return Stop("Extra message needs more evidence. Recheck this scan.");
+            foreach(var row in claim.Items)
+                if(row.Role==0 || !additions.TryAdd(row.Key,row))
                     return Stop("Extra message needs more evidence. Recheck this scan.");
         }
-        if (!required.SetEquals(additions.Keys))
+        if(!required.SetEquals(additions.Keys))
             return Stop("An unexpected ID disappeared. Verify again before continuing.");
-        // Keep insertions in the stored boundary itself. Only a witnessed
-        // chain between two consecutive saved IDs may extend that boundary.
+
         string[]? Extend(string[] window)
         {
-            var result = new List<string>();
-            for (int i=0;i<window.Length;i++)
+            var result=new List<string>();
+            for(int i=0;i<window.Length;i++)
             {
-                var key=window[i];
+                string key=window[i];
                 result.Add(key);
-                if (i==window.Length-1) continue;
-                if (!claims.TryGetValue(key,out var claim)) continue;
-                if (claim.Right!=window[i+1]) return null;
-                result.AddRange(claim.Items.Select(x=>x.Key));
+                if(i==window.Length-1) break;
+                if(rank[window[i+1]]!=rank[key]+1) return null;
+                if(claims.TryGetValue(key,out var claim))
+                    result.AddRange(claim.Items.Select(x=>x.Key));
             }
             return result.ToArray();
         }
-        var edge = Extend(saved.Previous);
-        var tip = Extend(saved.Latest);
+        var edge=Extend(saved.Previous);
+        var tip=Extend(saved.Latest);
         return edge==null || tip==null ? null : new(additions.Values.ToArray(),edge,tip);
     }
 
-    internal string Detail { get; private set; } = "";
-    public async Task<Frame> ObserveAsync(string route,CancellationToken ct)
+    bool Observe(Item[] rows, string[] keys)
     {
-        Frame f;
-        while (true)
-        {
-            f=await source.ObserveAsync(route,ct);
-            if (f.Route!=saved.Thread || f.Lost || f.CallActive || f.Busy || f.Gaps is {Length:>0}) return f;
-            if (started || f.Rows.Any(x=>x.Key==saved.Latest[^1])) break;
-            if (++attempts>250 || positioned && f.Top) throw new CoverageException("Missing original cutoff");
-            await source.MoveAsync(route, !positioned && !f.Bottom ? "latest" : "older",ct);
-            positioned=true;
-            await control.Wait(control.Interval,ct);
-        }
-        int high = Array.FindLastIndex(f.Rows,x=>x.Key==saved.Latest[^1]);
-        int low = Array.FindIndex(f.Rows,x=>x.Key==saved.Previous[0]);
-        if (high>=0) started=true;
-        if (low>=0) reached=true;
-        int end = high>=0 ? high+1 : f.Rows.Length;
-        if (low>=end) throw new CoverageException("Saved boundary reversed");
-        var rows=f.Rows[Math.Max(low,0)..end];
-        var items=rows.Where(x=>x.Stable).GroupBy(x=>x.Key).Select(MessageIdentityEngine.Merge).ToArray();
-        var keys=items.Select(x=>x.Key).ToArray();
-        var positions = new Dictionary<int,int>();
-        foreach (var key in keys.Where(expected.ContainsKey))
-        {
-            visited.Add(key);
-            if (!order.TryGetValue(key,out var anchors)) continue;
-            foreach (var entry in anchors)
-            {
-                if (positions.TryGetValue(entry.Window,out var last) && entry.Offset <= last)
-                    reordered = true;
-                positions[entry.Window]=entry.Offset;
-            }
-        }
-        // Compare the saved IDs separately from possible insertions. A virtual
-        // list can reveal the middle of a batch while dropping its outer rows.
-        // Only a complete run between two saved IDs can establish a claim.
+        bool repeat=false;
         int left=-1;
         for(int i=0;i<keys.Length;i++)
         {
@@ -133,33 +106,127 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                 if(required.Count>2048) throw new CoverageException("Too many unverified IDs");
                 continue;
             }
-            if (left>=0)
+            if(!next.ContainsKey(key)) next[key]=[];
+            if(left>=0)
             {
                 var from=keys[left];
-                if (left+1==i) claims.Remove(from);
+                next[from].Add(key);
+                // An insertion is evidence only between two remembered IDs.
+                // A later empty view revokes the proof but keeps the obligation.
+                if(left+1==i) claims.Remove(from);
                 else
                 {
-                    var batch=items[(left+1)..i];
+                    var batch=rows[(left+1)..i];
                     string signature=Token.Hash(string.Join('|',batch.Select(row=>
                         row.Key+Token.Hash(row.Sender??"")+row.Role+row.Kind+row.PhotoCount)));
                     int reads=claims.TryGetValue(from,out var old) && old.Right==key && old.Signature==signature
                         ? old.Reads+1 : 1;
                     claims[from]=new(key,batch,signature,reads);
+                    repeat |= reads<2;
                 }
             }
             left=i;
         }
-        progress?.Invoke(visited.Count,expected.Count,required.ToArray());
-        var prior=rows.Where(row=>!row.Stable || expected.ContainsKey(row.Key)).ToArray();
-        return f with { Rows=prior, Bottom=high>=0, Top=low>=0, Evidence=low>=0 };
+        return repeat;
     }
 
-    public Task MoveAsync(string route,string action,CancellationToken ct)
+    public async Task<Result?> Verify(CancellationToken ct,Action<int,int,string[]> report)
     {
-        if(action=="latest") { started=false; positioned=true; }
-        return source.MoveAsync(route,action,ct);
+        if(!expected.ContainsKey(newest) || !expected.ContainsKey(oldest) || !original.MatchesTotals(saved))
+            return null;
+        bool positioned=false;
+        int attempts=0, retries=0, idle=0, backtracks=0, endReads=0;
+        var gaps=new HashSet<RenderGap>();
+        string? lastEnd=null;
+        async Task<bool> Retry()
+        {
+            if(++retries>20) return false;
+            await control.Wait(Math.Min(1200,150*retries),ct);
+            return true;
+        }
+        while(true)
+        {
+            await control.Wait(0,ct);
+            Frame f;
+            try { f=await source.ObserveAsync(saved.Thread,ct); }
+            catch(Exception e) when(e is CoverageException or TimeoutException or System.Runtime.InteropServices.COMException)
+            {
+                if(!await Retry()) return null;
+                continue;
+            }
+            if(f.Route!=saved.Thread || f.Lost) return null;
+            if(f.CallActive || control.Paused)
+            {
+                await control.Wait(1500,ct);
+                continue;
+            }
+            foreach(var gap in f.Gaps ?? []) gaps.Add(gap.AsKeys());
+            if(f.Busy || f.Gaps is {Length:>0} || f.Rows.Length==0 || f.Rows.Any(x=>!x.Event && !x.Stable))
+            {
+                if(!await Retry()) return Stop("Message still loading. Resume this scan.");
+                continue;
+            }
+            var rows=f.Rows.Where(x=>x.Stable).GroupBy(x=>x.Key).Select(MessageIdentityEngine.Merge).ToArray();
+            var keys=rows.Select(x=>x.Key).ToArray();
+            foreach(var trio in f.Transient ?? [])
+            {
+                if(trio.Length!=3 || trio.Any(string.IsNullOrEmpty)) return null;
+                var gap=new RenderGap(trio[0],trio[1],trio[2]).AsKeys();
+                if(keys.Contains(gap.Left) && keys.Contains(gap.Right) && !next.ContainsKey(gap.Id!))
+                    gaps.Add(gap);
+            }
+            if(gaps.Any(g=>g.Locate(keys)<0))
+            {
+                if(!await Retry()) return Stop("Message still loading. Resume this scan.");
+                continue;
+            }
+            gaps.Clear();
+            int high=Array.IndexOf(keys,newest), low=Array.IndexOf(keys,oldest);
+            if(next.Count==0 && high<0)
+            {
+                if(++attempts>250 || positioned && f.Top) return null;
+                await source.MoveAsync(saved.Thread,!positioned && !f.Bottom ? "latest" : "older",ct);
+                positioned=true;
+                await control.Wait(control.Interval,ct);
+                continue;
+            }
+            int end=high<0 ? keys.Length : high+1;
+            if(low>=end) return null;
+            rows=rows[Math.Max(0,low)..end];
+            keys=keys[Math.Max(0,low)..end];
+            if(next.Count>0 && !keys.Any(next.ContainsKey))
+            {
+                if(++backtracks>12) return Stop("Could not validate the saved range. Retry in the original chat.");
+                await source.MoveAsync(saved.Thread,"backtrack",ct);
+                await control.Wait(control.Interval,ct);
+                continue;
+            }
+            if(!rows.All(Matches))
+            {
+                if(!await Retry()) return Stop("Sender or event changed. Keep this result and recount separately.");
+                continue;
+            }
+            foreach(var item in rows) item.Validate();
+            int previous=next.Count;
+            bool repeat=Observe(rows,keys);
+            report(next.Count,expected.Count,required.ToArray());
+            ct.ThrowIfCancellationRequested();
+            if(next.Count>previous) idle=backtracks=0;
+            else if(++idle>80) return null;
+            if(low>=0)
+            {
+                var signature=Token.Hash(string.Join('|',keys));
+                endReads=signature==lastEnd ? endReads+1 : 1;
+                lastEnd=signature;
+                if(endReads>=3 && !repeat) return Confirm();
+            }
+            else endReads=0;
+            retries=0;
+            bool hold=low>=0 || repeat || previous==0;
+            if(!hold) await source.MoveAsync(saved.Thread,backtracks>0 ? "careful" : "older",ct);
+            control.ObserveClean(!hold && backtracks==0 && keys.Length>=3);
+            if(!hold && control.Settle!=null) await control.Settle(control.Interval,ct);
+            else await control.Wait(control.Interval,ct);
+        }
     }
-
-    public Task<bool> Restore(string route,double position,double height,CancellationToken ct) =>
-        source is IPositionHint hint ? hint.Restore(route,position,height,ct) : Task.FromResult(false);
 }

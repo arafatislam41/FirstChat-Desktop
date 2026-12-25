@@ -102,7 +102,7 @@ Use only conversations you have permission to process. Sign in on the provider p
 
 | Test | Result |
 | --- | --- |
-| Beta 5 unit tests | 129 passed, 0 failed |
+| Beta 5 unit tests | 133 passed, 0 failed |
 | Beta 5 saved history | 4,800 expected messages, two missed IDs recovered, 65 later arrivals excluded |
 | Beta 5 generated cases | 15,000 expected outcomes, including 4,000 successful resumptions |
 | Beta 5 delayed placeholder | 100 of 100 in the controlled 2-second delay case that returned 99 on Beta 4 |

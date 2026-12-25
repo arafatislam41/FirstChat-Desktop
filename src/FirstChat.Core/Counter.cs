@@ -79,12 +79,7 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     Report(Stage.RECOVERING,$"Rechecking saved range {seen}/{required}");
                 });
                 if (verified == null)
-                {
-#if FIELDTEST
-                    if (interval.Detail.Length!=0) Report(Stage.RECOVERING,"Review stopped: "+interval.Detail);
-#endif
                     return Finish(Stage.STALLED,interval.Failure);
-                }
                 cp = store.Commit(cp with { Review=null, Recovered=cp.Recovered+verified.Additions.Length },
                     verified.Additions,verified.Edge,names,ct,verified.Tip);
                 anchor = cp.Previous;

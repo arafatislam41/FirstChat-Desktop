@@ -307,6 +307,34 @@ public class CoreTests : IDisposable
         Assert.True(db.MatchesTotals(result));
     }
 
+    [Theory]
+    [InlineData("restored")]
+    [InlineData("ambiguous")]
+    [InlineData("overshoot")]
+    [InlineData("cycle")]
+    public async Task RecycledFirstRowNeedsOneProvableOrder(string scenario)
+    {
+        using var db=new Store(Db);
+        var all=Rows(0,20);
+        var cp=db.Commit(Checkpoint.New(T) with {State="STALLED"},all,
+            all[..5].Select(x=>x.Key).ToArray(),latest:all[^5..].Select(x=>x.Key).ToArray());
+        var end=F(10,10,true);
+        // The old first visible row, 10, has been recycled. 9 and 10 both
+        // precede 11 but the order of 9 and 10 is still unknown.
+        var overlap=F(5,11) with {Rows=[..Rows(5,5),..Rows(11,5)]};
+        var start=scenario switch {
+            "ambiguous" => F(0,10,false,true,true),
+            "cycle" => F(0,13,false,true,true) with {Rows=[..Rows(0,9),M(11),M(10),M(9),M(12)]},
+            _=>F(0,13,false,true,true)
+        };
+        var feed=new Fake(end,end,scenario=="overshoot"?F(0,5):overlap,overlap,start);
+        var result=await new Counter(feed,db,Fast(),_=>{}).Run(cp,false,default);
+        Assert.Equal(scenario is "restored" or "overshoot"?"COMPLETED":"STALLED",result.State);
+        Assert.Equal(20,result.Total);
+        Assert.Equal(0,result.Duplicates);
+        Assert.Equal(0,result.Restarts);
+    }
+
     [Fact]
     public async Task CancellingRecheckKeepsOriginalTotalAndReview()
     {

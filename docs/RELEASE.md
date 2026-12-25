@@ -13,7 +13,7 @@ A count can look complete even when a message never finished loading. In a contr
 
 ## Checks before release
 
-The initial [Windows CI run](https://github.com/arafatislam41/FirstChat-Desktop/actions/runs/51772485160) passed 117 unit tests, interrupted-process recovery, delayed rows, a Beta 4 upgrade and portable launch. The expanded local suite passed 129 unit tests, including a 4,800-message recovery with two missed records and 65 later arrivals. Two local endurance tests matched 283,300 records in two hours and 1,033,940 in eight hours.
+The initial [Windows CI run](https://github.com/arafatislam41/FirstChat-Desktop/actions/runs/51772485160) passed 117 unit tests, interrupted-process recovery, delayed rows, a Beta 4 upgrade and portable launch. The expanded local suite passed 133 unit tests, including a 4,800-message recovery with two missed records and 65 later arrivals. Two local endurance tests matched 283,300 records in two hours and 1,033,940 in eight hours.
 
 | Controlled WebView2 replay | Normal median | With early checks | Reduction |
 | --- | ---: | ---: | ---: |
