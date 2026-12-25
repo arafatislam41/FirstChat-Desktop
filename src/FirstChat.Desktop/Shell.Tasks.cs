@@ -228,13 +228,37 @@ public sealed partial class Shell
         T(L("Custom keywords · one per line", "নিজের শব্দ · প্রতি লাইনে একটি")), words,
         Row(B(L("Start search", "সার্চ শুরু"), () => Start(false), true), B(L("Queue search", "সার্চ যোগ"), () => Start(true)), B(L("Sequential scroll", "ধারাবাহিক স্ক্রল"), () => Begin("Scroll"))));
     }
+    Checkpoint? TaskSession => vm.Running || vm.Last?.Mode=="Import" || vm.Last?.Thread==vm.Selected
+        ? vm.Last ?? vm.DashboardSession() : vm.DashboardSession();
+
     void Tasks()
     {
-        Cards(vm.Last, true);
+        var shown = TaskSession;
+        Cards(shown,true);
+        var controls=Row();
+        if (vm.Running)
+        {
+            controls.Children.Add(B(L("Pause","বিরতি"),()=>{vm.Pause(true);Update();}));
+            controls.Children.Add(B(L("Resume","চালু"),()=>{vm.Pause(false);Update();}));
+            controls.Children.Add(B(L("Stop & save","থামিয়ে সেভ করুন"),vm.Cancel));
+            if (vm.Active?.Mode is "custom" or "smart" or "quick" or "deep" or "exhaustive")
+                controls.Children.Add(B(L("Retry keyword","পুনরায় চেষ্টা"),()=>vm.RetryRequested=true));
+        }
+        else if (shown is {Mode:"Count" or "Scroll",State:not "COMPLETED"})
+        {
+            var retry=B(shown.State=="STALLED" || shown.Review!=null
+                ? L("Verify and resume","যাচাই করে চালান") : L("Resume scan","আবার চালান"),()=>ResumeFrom(shown),true);
+            retry.Name="ResumeSavedScan";
+            controls.Children.Add(retry);
+        }
+        controls.Children.Add(B(L("Minimize to tray","ট্রেতে রাখুন"),HideAll));
+        controls.Children.Add(B(L("Browser","ব্রাউজার"),()=>OpenBrowser()));
+        if (shown!=null) controls.Children.Add(B(L("Details","বিস্তারিত"),()=>{vm.Viewing=shown.Id;Go(5);}));
+        controls.Children.Add(B(L("Diagnostics","ডায়াগনস্টিক"),SaveDiagnostics));
         taskInfo = new(T("—"), T("—"), T("—"), T("—"));
         Section(vm.Active?.Mode ?? "Progress", vm.Active?.Mode ?? "অগ্রগতি",
         Even(2, Stack(Note(L("Oldest available", "পুরোনো তারিখ")), taskInfo.Old), Stack(Note(L("Elapsed", "সময়")), taskInfo.Time), Stack(Note(L("Added in last minute", "শেষ মিনিটে যোগ")), taskInfo.Rate), Stack(Note(L("Last progress", "শেষ অগ্রগতি")), taskInfo.Last)),
-        Row(B(L("Pause", "বিরতি"), () => vm.Pause(true)), B(L("Resume", "চালু"), () => vm.Pause(false)), B(L("Stop & save", "থামুন ও রাখুন"), vm.Cancel), B(L("Retry keyword", "পুনরায় চেষ্টা"), () => vm.RetryRequested = true), B(L("Minimize to tray", "ট্রেতে রাখুন"), HideAll), B(L("Browser", "ব্রাউজার"), () => OpenBrowser()), B(L("Details", "বিস্তারিত"), () => Go(5)), B(L("Diagnostics", "ডায়াগনস্টিক"), SaveDiagnostics)));
+        controls);
         quality = Note(""); Section("Coverage checks", "গণনার যাচাই", quality);
         Section("Processing queue", "কাজের তালিকা", Note(L("One browser task at a time. An interrupted task pauses the queue.", "এক সময়ে একটি কাজ। ব্যর্থ হলে তালিকা থামবে।")), Row(B(L("Run queue", "তালিকা চালান"), RunQueue, true), B(L("Pause queue", "তালিকা থামান"), () => { vm.QueuePaused = true; vm.Pause(true); }), B(L("Resume unfinished", "অসমাপ্ত কাজ"), ResumeLast)));
         foreach (var j in vm.Queue.ToList())
@@ -249,7 +273,7 @@ public sealed partial class Shell
         if (dialog.ShowDialog(this)!=true) return;
         try
         {
-            var s=vm.Last ?? vm.History.FirstOrDefault();
+            var s=TaskSession;
             var data = new { version="1.0.0-beta.5", s?.State, s?.Awaiting, s?.Gaps, s?.Recovered, s?.Restarts,
                 s?.Corrections, s?.Batches, s?.Seconds, s?.Balanced, s?.Protocol, vm.Offline, vm.Suspended };
             File.WriteAllText(dialog.FileName,JsonSerializer.Serialize(data, new JsonSerializerOptions{WriteIndented=true}));

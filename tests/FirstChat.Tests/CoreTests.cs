@@ -211,6 +211,168 @@ public class CoreTests : IDisposable
         Assert.Equal("COMPLETED",scan.State);
         Assert.True(db.AllKnown(scan.Id,full.Rows.Select(x=>x.Key).ToArray()));
     }
+    [Theory]
+    [InlineData("late")]
+    [InlineData("missing")]
+    [InlineData("sender")]
+    [InlineData("vanished")]
+    [InlineData("reordered")]
+    public async Task StalledRangeMustAccountForEverySavedIdBeforeRepair(string scenario)
+    {
+        using var db=new Store(Db);
+        var whole=F(0,10,true,true,true);
+        var old=whole.Rows.Where(x=>x.Id!="id6").ToArray();
+        var keys=old.Select(x=>x.Key).ToArray();
+        var saved=db.Commit(Checkpoint.New(T),old,keys,latest:keys);
+        var stalled=await new Counter(new Fake(whole),db,Fast(),_=>{}).Run(saved,false,default);
+        Assert.Equal("STALLED",stalled.State);
+        Assert.Equal(1,stalled.Awaiting);
+        Assert.Equal(9,stalled.Total);
+        Assert.Null(Analytics.Compute(db,stalled,false).Summary.Review);
+        var frame=scenario switch
+        {
+            "missing" => whole with {Rows=whole.Rows.Where(x=>x.Id!="id2").ToArray()},
+            "sender" => whole with {Rows=whole.Rows.Select(x=>x.Id=="id3"?x with{Sender="Other person"}:x).ToArray()},
+            "vanished" => whole with {Rows=old},
+            "reordered" => whole with {Rows=[M(0),M(2),M(1),..Rows(3,7)]},
+            _=>whole with {Rows=[..whole.Rows,M(10)]}
+        };
+        var done=await new Counter(new Fake(frame),db,Fast(),p=>{
+            if(p.Detail.StartsWith("Rechecking saved range"))Assert.Equal(9,p.Session.Total);
+        }).Run(db.Read(saved.Id)!,false,default);
+        Assert.Equal(scenario=="late"?"COMPLETED":"STALLED",done.State);
+        Assert.Equal(scenario=="late"?10:9,done.Total);
+        Assert.Equal(scenario=="late"?0:1,done.Awaiting);
+        Assert.False(db.Has(done.Id,M(10).Key));
+        Assert.Equal(scenario=="late",db.Has(done.Id,M(6).Key));
+    }
+
+    [Fact]
+    public async Task SecondPassSpansOverlappingWindowsAndResumesAtTheEdge()
+    {
+        using var db=new Store(Db);
+        var original=Rows(3,17).Where(x=>x.Id!="id10").ToArray();
+        var c=db.Commit(Checkpoint.New(T) with {State="STALLED"},original,Rows(3,5).Select(x=>x.Key).ToArray(),
+            latest:Rows(15,5).Select(x=>x.Key).ToArray());
+        var end=F(13,8,true);
+        var mid=F(7,10);
+        var start=F(0,12,false,true,true);
+        var feed=new Fake(end,end,end,end,mid,mid,start);
+        var cp=await new Counter(feed,db,Fast(),_=>{}).Run(c,false,default);
+        Assert.Equal("COMPLETED",cp.State);
+        Assert.Equal(20,cp.Total);
+        Assert.Equal(1,cp.Recovered);
+        Assert.Equal(0,cp.Duplicates);
+        Assert.False(db.Has(cp.Id,M(20).Key));
+        Assert.True(db.AllKnown(cp.Id,Rows(0,20).Select(x=>x.Key).ToArray()));
+    }
+    [Theory]
+    [InlineData("confirmed")]
+    [InlineData("vanished")]
+    [InlineData("single")]
+    [InlineData("changed")]
+    public async Task InteriorMediaMustAgreeAcrossMovingWindows(string mode)
+    {
+        using var db=new Store(Db);
+        var old=Rows(0,20).Where(x=>x.Id is not ("id12" or "id13")).ToArray();
+        var keys=old.Select(x=>x.Key).ToArray();
+        var stalled=db.Commit(Checkpoint.New(T) with {State="STALLED"},old,keys[..6],latest:keys[^8..]);
+        var end=F(10,10,true) with {Rows=old[^8..]};
+        var voice=M(12) with {Kind="voice"};
+        var album=M(13) with {Kind="photo",PhotoCount=3};
+        var reveal=F(6,11) with {Rows=[..Rows(6,6),voice,album,album,..Rows(14,3)]};
+        var shifted=F(4,12) with {Rows=[..Rows(4,8),voice,album,M(14),M(15)]};
+        var missing=shifted with {Rows=[..Rows(4,8),M(14),M(15)]};
+        var final=F(0,10,false,true,true);
+        var last=mode switch
+        {
+            "single" => final,
+            "vanished" => missing,
+            "changed" => shifted with {Rows=shifted.Rows.Select(x=>x.Id==album.Id?x with {Sender="Different"}:x).ToArray()},
+            _=>shifted
+        };
+        var next=new Fake(end,end,end,end,reveal,mode=="vanished"?shifted:last,
+            mode=="vanished"?missing:final,final);
+        var result=await new Counter(next,db,Fast(),_=>{}).Run(stalled,false,default);
+        bool valid=mode=="confirmed";
+        Assert.Equal(valid?"COMPLETED":"STALLED",result.State);
+        Assert.Equal(valid?20:18,result.Total);
+        Assert.Equal(valid?2:0,result.Recovered);
+        Assert.Equal(valid?1:0,result.Voices);
+        Assert.Equal(valid?3:0,result.Photos);
+        Assert.Equal(valid?1:0,result.Shares);
+        Assert.Equal(valid?10:8,result.Latest.Length);
+        Assert.Equal(0,result.Duplicates);
+        Assert.Empty(db.Messages(result.Id));
+        Assert.True(db.MatchesTotals(result));
+    }
+
+    [Fact]
+    public async Task CancellingRecheckKeepsOriginalTotalAndReview()
+    {
+        using var db=new Store(Db);
+        var rows=Rows(0,8);
+        var keys=rows.Select(x=>x.Key).ToArray();
+        var c=db.Commit(Checkpoint.New(T) with {State="STALLED"},rows,keys,latest:keys);
+        using var stop=new CancellationTokenSource();
+        var cp=await new Counter(new Fake(F(0,8,true,true,true)),db,Fast(),p=>{
+            if(p.Detail.StartsWith("Rechecking saved range"))stop.Cancel();
+        }).Run(c,false,stop.Token);
+        Assert.Equal("CANCELLED",cp.State);
+        Assert.Equal(8,cp.Total);
+        Assert.NotNull(db.Read(c.Id)!.Review);
+        Assert.Equal(keys,cp.Previous);
+    }
+
+    sealed class ReplaySavedRange(int limit) : IConversationAdapter
+    {
+        readonly int size=limit;
+        int end=limit;
+        public Task<Frame> ObserveAsync(string route,CancellationToken token)
+        {
+            int from=Math.Max(0,end-40);
+            var f=F(from,end-from,end==size,from==0,from==0) with {Position=from,Height=size};
+            return Task.FromResult(f);
+        }
+        public Task MoveAsync(string route,string action,CancellationToken token)
+        {
+            end=action switch
+            {
+                "older" or "careful" => Math.Max(40,end-10),
+                "latest" => size,
+                "backtrack" => Math.Min(size,end+10),
+                _ => throw new InvalidOperationException()
+            };
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task LargeReviewRejectsLaterArrivalsAndRepairsTwoInteriorRecords()
+    {
+        const int n=4800, edge=12;
+        using var store=new Store(Db);
+        var old=Rows(edge,n-edge).Where(x=>x.Id!="id211" && x.Id!="id3555").ToArray();
+        var seed=Checkpoint.New(T) with {State="STALLED", Review=[M(211).Key]};
+        var s=store.Commit(seed,old,old.Take(35).Select(x=>x.Key).ToArray(),
+            latest:old.TakeLast(15).Select(x=>x.Key).ToArray());
+        bool checkedAll=false;
+        var cp=await new Counter(new ReplaySavedRange(n+65),store,Fast(),p=>{
+            if (p.Detail.StartsWith("Rechecking saved range"))
+            {
+                Assert.Equal(old.Length,p.Session.Total);
+                if(p.Detail.EndsWith($"{old.Length}/{old.Length}")) checkedAll=true;
+            }
+        }).Run(s,false,default);
+        Assert.True(checkedAll);
+        Assert.Equal("COMPLETED",cp.State);
+        Assert.Equal(n,cp.Total);
+        Assert.Equal(2,cp.Recovered);
+        Assert.Equal(0,cp.Duplicates);
+        Assert.Equal(0,cp.Awaiting);
+        Assert.True(store.AllKnown(cp.Id,Rows(0,n).Select(x=>x.Key).ToArray()));
+        Assert.False(store.Has(cp.Id,M(n).Key));
+    }
     static ScanControl Fast() => new() { Delay = (_, ct) => Task.CompletedTask };
     [Theory]
     [InlineData("https://www.facebook.com/messages/t/1", true)]

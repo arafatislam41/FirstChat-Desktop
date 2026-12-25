@@ -64,7 +64,33 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                 return Finish(Stage.STALLED, "Missing checkpoint. Use a separate full recount.");
             if (incremental && (start.Awaiting > 0 || start.State != "COMPLETED" || anchor.Length == 0 || anchor.Any(k => k[0] != 'I') || start.Ambiguous))
                 return Finish(Stage.STALLED, "Update requires stable identifiers and verified history. Recount instead.");
+            bool review = seeking && start.Mode is ("Count" or "Scroll") && start.Latest.Length>0 &&
+                (start.Review != null || start.State=="STALLED" && start.Awaiting==0);
+            if (review) cp = cp with { Review = start.Review ?? [] };
             Report(Stage.INITIALIZING, "Checking thread"); if (!incremental) cp = store.Save(cp);
+            if (review)
+            {
+                // Re-read into a separate, disposable store. During verification
+                // the visible total remains the original durable count.
+                var interval = new SavedRange(adapter,store,cp,control);
+                var verified = await interval.Verify(ct,(seen,required,unseen) =>
+                {
+                    if (!cp.Review!.SequenceEqual(unseen)) cp = store.Save(cp with { Review = unseen });
+                    Report(Stage.RECOVERING,$"Rechecking saved range {seen}/{required}");
+                });
+                if (verified == null)
+                {
+#if FIELDTEST
+                    if (interval.Detail.Length!=0) Report(Stage.RECOVERING,"Review stopped: "+interval.Detail);
+#endif
+                    return Finish(Stage.STALLED,interval.Failure);
+                }
+                cp = store.Commit(cp with { Review=null, Recovered=cp.Recovered+verified.Additions.Length },
+                    verified.Additions,verified.Edge,names,ct,verified.Tip);
+                anchor = cp.Previous;
+                ready = true;
+                Report(Stage.RECOVERING,"Saved range verified. Checking the original edge.");
+            }
             while (true)
             {
                 await control.Wait(0, ct);
@@ -477,7 +503,13 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                         {
                             // An older page may have displaced the anchor before the
                             // viewport settled. Retain every unseen key until proven.
-                            if (at >= 0 || ++seekRetry > 4) return Finish(Stage.STALLED, "Unverified message inside saved history");
+                            if (at >= 0 || ++seekRetry > 4)
+                            {
+                                var disputed = (unresolved ?? []).Concat(keys.Skip(low).Take(Math.Max(0,high-low+1))
+                                    .Where(key => !store.Has(cp.Id,key))).Distinct().ToArray();
+                                cp = cp with { Review = disputed };
+                                return Finish(Stage.STALLED, "Unverified message inside saved history");
+                            }
                             unresolved = (unresolved ?? []).Concat(keys.Where(k => !store.Has(cp.Id, k))).Distinct().ToArray();
                             Report(Stage.RECOVERING, "Reacquiring displaced edge");
                             if (seekRetry >= 2) await adapter.MoveAsync(thread, "backtrack", ct);
@@ -494,7 +526,10 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                                 continue;
                             }
                             if (at < 0 || !unresolved.All(k => keys.Take(at).Contains(k)))
+                            {
+                                cp = cp with { Review=unresolved };
                                 return Finish(Stage.STALLED, "Unresolved history gap");
+                            }
                             unresolved = null;
                             seekRetry = 0;
                         }

@@ -36,7 +36,7 @@ public sealed class Analytics
     static void Add(SortedDictionary<string, long> d, string k) => d[k] = d.GetValueOrDefault(k) + 1;
     public static Analytics Compute(Store store, Checkpoint s, bool showNames)
     {
-        var a = new Analytics { Summary = s with { Thread = Token.Hash(s.Thread)[..8], Previous = [], Latest = [], PendingCount = s.Awaiting, Rendering = null, StartTip = null, Pending = null, PendingProof = null, Anchors = null, ParticipantScope = null, Cursor = null } };
+        var a = new Analytics { Summary = s with { Thread = Token.Hash(s.Thread)[..8], Previous = [], Latest = [], PendingCount = s.Awaiting, Rendering = null, Review = null, StartTip = null, Pending = null, PendingProof = null, Anchors = null, ParticipantScope = null, Cursor = null } };
         DateTime? last = null; string? previous = null;
         var labels = new Dictionary<string, string>(); long replies = 0; double minutes = 0, gap = 0; int streak = 0, p = 0;
         foreach (var r in store.Records(s.Id))

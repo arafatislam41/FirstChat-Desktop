@@ -193,6 +193,17 @@ public sealed partial class Shell : Window
         if(parts.Length==1) return StateLabel(text);
         var detail=parts[1] switch
         {
+            var phase when phase.StartsWith("Rechecking saved range ") =>
+                L("Checking saved records ","সেভ করা রেকর্ড মিলছে ")+phase["Rechecking saved range ".Length..],
+            "Saved range verified. Checking the original edge." => L(parts[1],"আগের অংশ মিলেছে। শেষ অবস্থান যাচাই চলছে।"),
+            "Unverified message inside saved history" => L("An unfamiliar row appeared. Verify and resume this scan.","সেভ করা অংশে অপরিচিত বার্তা পাওয়া গেছে। যাচাই করে চালান।"),
+            "Could not validate the saved range. Retry in the original chat." => L(parts[1],"আগের অংশ মেলেনি। একই চ্যাটে আবার যাচাই করুন।"),
+            "Some saved messages are unavailable. The original total was preserved." => L(parts[1],"কয়েকটি সেভ করা বার্তা পাওয়া যায়নি। মোট অপরিবর্তিত আছে।"),
+            "An unexpected ID disappeared. Verify again before continuing." => L(parts[1],"অপরিচিত একটি আইডি আর দেখা যাচ্ছে না। আবার যাচাই করুন।"),
+            "Extra message needs more evidence. Recheck this scan." => L(parts[1],"অতিরিক্ত বার্তাটি নিশ্চিত হয়নি। আবার যাচাই করুন।"),
+            "Sender or event changed. Keep this result and recount separately." => L(parts[1],"প্রেরক বা ঘটনার ধরন বদলেছে। আগের ফল রেখে আলাদা গণনা করুন।"),
+            "Saved message order changed. Keep this result and recount separately." => L(parts[1],"বার্তার ক্রম বদলে গেছে। আগের ফল রেখে আলাদা গণনা করুন।"),
+            "Saved history differs. Retry this scan or run a separate recount." => L(parts[1],"আগের সব রেকর্ড মেলেনি। আবার যাচাই করুন অথবা আলাদা গণনা শুরু করুন।"),
             "Waiting for missing message rows" => L(parts[1],"অসম্পূর্ণ বার্তা লোড হওয়ার অপেক্ষা চলছে"),
             "Message still loading. Resume this scan." => L(parts[1],"একটি বার্তা লোড হয়নি। একই কাজ আবার চালান।"),
             "Reading older history" => L(parts[1],"পুরোনো বার্তা খোঁজা হচ্ছে"),
@@ -208,25 +219,35 @@ public sealed partial class Shell : Window
         return StateLabel(parts[0]) + (detail.Length==0 ? "" : "  ·  "+detail);
     }
 
+    string PendingLabel(Checkpoint s) => s.State=="STALLED" && s.Awaiting==0
+        ? L("review","পুনরায় যাচাই") : s.Awaiting.ToString("N0");
     void Update()
     {
         if (message == null) return;
         status!.Text = StateLabel(vm.BrowserStatus) + "    "; address!.Text = Label(vm.Selected ?? "");
         message.Text = vm.Message switch { "Ready" => L("Ready", "প্রস্তুত"), "PAUSED" => L("Paused", "বিরতি"), "RUNNING" => L("Running", "চলছে"), _ => StatusText(vm.Message) }; resource!.Text = metrics;
         if (page == 0) dashboardUpdate?.Invoke();
-        if (page == 7) Fill(figures, vm.Last);
-        if (taskInfo != null && vm.Last is { } s)
+        if (page == 7)
+        {
+            var current = TaskSession;
+            Fill(figures,current);
+            if (!vm.Running && vm.Message=="Ready" && current is {State:"STALLED"})
+                message.Text = StateLabel(current.State);
+        }
+        if (taskInfo != null && TaskSession is { } s)
         {
             if (quality != null)
             {
                 quality.Foreground = s.Awaiting > 0 || s.State is "STALLED" or "PARTIALLY_COMPLETED" ?
                     Ink(dark ? "#F9C979" : "#954612") : Text;
                 quality.Text =
-                    $"{L("Saved messages", "সংরক্ষিত বার্তা")} {s.Total:N0}    •    {L("Pending IDs", "আইডি যাচাই বাকি")} {s.Awaiting}    •    {L("Unknown sender", "অজানা প্রেরক")} {s.Unknown}    •    {ResultLabel(s)}\n" +
+                    $"{L("Saved messages", "সংরক্ষিত বার্তা")} {s.Total:N0}    •    {L("Pending checks", "যাচাই বাকি")} {PendingLabel(s)}    •    {L("Unknown sender", "অজানা প্রেরক")} {s.Unknown}    •    {ResultLabel(s)}\n" +
                     $"{L("Voice notes", "ভয়েস নোট")} {s.Voices}    •    {L("Calls", "কল")} {s.Calls}    •    {L("Shared messages", "শেয়ার করা বার্তা")} {s.Shares}    •    {L("Photo items", "ছবির সংখ্যা")} {s.Photos}\n" +
                     $"{L("Late IDs recovered", "ফিরে পাওয়া")} {s.Recovered}    •    {L("Type corrections", "ধরন সংশোধন")} {s.Corrections}    •    {L("Gap checks", "ফাঁক যাচাই")} {s.Gaps}    •    {L("Restarts", "পুনরায় খোঁজা")} {s.Restarts}\n" +
                     $"{L("Saved batches", "সংরক্ষিত ব্যাচ")} {s.Batches}    •    {L("Repeated IDs", "পুনরাবৃত্তি")} {s.SeenAgain+s.Duplicates}    •    {L("Text log entries","লেখার লগ")} {s.Logged}" +
-                    (s.Awaiting>0 ? L("\nA message disappeared. Keep this scan and resume in the original conversation.","\nএকটি বার্তা এখন দেখা যাচ্ছে না। এই ফল রাখুন, একই চ্যাটে আবার চালান।") : "");
+                    (s.Review!=null || s.State=="STALLED" && s.Awaiting==0
+                        ? L("\nSaved total held. Recheck the original history before adding messages.","\nআগের মোট স্থির আছে। নতুন বার্তা যোগের আগে সেভ করা অংশ আবার যাচাই হবে।")
+                        : s.Awaiting>0 ? L("\nAn incomplete row must be checked in the original conversation.","\nঅসম্পূর্ণ বার্তাটি একই চ্যাটে আবার যাচাই করতে হবে।") : "");
             }
             taskInfo.Old.Text = Date(s.Oldest); taskInfo.Time.Text = TimeSpan.FromSeconds(s.Seconds).ToString("c");
             taskInfo.Rate.Text = vm.Running ? $"+{vm.LastMinute:N0}" : "—";

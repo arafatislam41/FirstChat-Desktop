@@ -254,6 +254,12 @@ public sealed partial class Shell
         opt.Theme=1;
         Go(0); await Task.Delay(150); Capture("dashboard-review");
         if (vm.DashboardSession()?.Awaiting!=1) throw new Exception("Missing dashboard warning");
+        vm.Last=synthetic with {Rendering=null,Review=[]};
+        Go(7); await Task.Delay(80);
+        if (LogicalTreeHelper.FindLogicalNode(layout,"ResumeSavedScan") is not Button { IsEnabled:true } ||
+            TaskSession?.Id!=synthetic.Id || message?.Text!=StateLabel("STALLED") || quality==null || !quality.Text.Contains("Saved total held"))
+            throw new Exception("Stopped scan lacks a working resume action");
+        Capture("saved-review");
         vm.Selected="https://fixture.invalid/t/other";
         if(vm.DashboardSession()!=null) throw new Exception("Wrong selected thread");
         vm.Selected=Browser.Fixture;

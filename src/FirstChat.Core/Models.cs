@@ -53,10 +53,10 @@ public sealed record RenderGap(string? Left, string? Id, string? Right)
     }
 }
 public record Frame(string Route, Item[] Rows, bool Bottom, bool Top, bool Evidence, bool Busy, bool Reverse, double Position = 0, double Height = 0, bool CallActive = false, string[][]? Transient = null, bool Lost = false, RenderGap[]? Gaps = null);
-public record Checkpoint(string Id, string Thread, string Mode, string[] Latest, string[] Previous, long Total = 0, long Mine = 0, long Other = 0, long Unknown = 0, long Duplicates = 0, bool Ambiguous = false, long Seconds = 0, string State = "CREATED", long Updated = 0, string? Cursor = null, long? Oldest = null, long? Newest = null, long LastProgress = 0, long Recovered = 0, long Gaps = 0, long Batches = 0, string[][]? Anchors = null, long SeenAgain = 0, string? ParticipantScope = null, long Voices = 0, long Calls = 0, long Shares = 0, long Revision = 0, string[]? Pending = null, string? PendingProof = null, int PendingCount = 0, int Protocol = 0, long Corrections = 0, long Restarts = 0, long Logged = 0, long Photos = 0, RenderGap[]? Rendering = null, bool UpdatedOnly = false, string? StartTip = null, long PhotoMessages = 0, long Links = 0, long Reels = 0)
+public record Checkpoint(string Id, string Thread, string Mode, string[] Latest, string[] Previous, long Total = 0, long Mine = 0, long Other = 0, long Unknown = 0, long Duplicates = 0, bool Ambiguous = false, long Seconds = 0, string State = "CREATED", long Updated = 0, string? Cursor = null, long? Oldest = null, long? Newest = null, long LastProgress = 0, long Recovered = 0, long Gaps = 0, long Batches = 0, string[][]? Anchors = null, long SeenAgain = 0, string? ParticipantScope = null, long Voices = 0, long Calls = 0, long Shares = 0, long Revision = 0, string[]? Pending = null, string? PendingProof = null, int PendingCount = 0, int Protocol = 0, long Corrections = 0, long Restarts = 0, long Logged = 0, long Photos = 0, RenderGap[]? Rendering = null, bool UpdatedOnly = false, string? StartTip = null, long PhotoMessages = 0, long Links = 0, long Reels = 0, string[]? Review = null)
 {
     public static Checkpoint New(string thread, string mode = "Count") => new(Guid.NewGuid().ToString("N"), thread, mode, [], [], Protocol: 5);
-    public int Awaiting => PendingCount + (Rendering?.Length ?? 0);
+    public int Awaiting => PendingCount + (Rendering?.Length ?? 0) + (Review == null ? 0 : Math.Max(1,Review.Length));
     public bool Balanced => Total == Mine + Other + Unknown;
 }
 public record Alignment(int Shared, int Take, bool Gap, bool Uncertain);

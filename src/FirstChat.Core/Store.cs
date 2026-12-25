@@ -303,6 +303,14 @@ public sealed partial class Store : IDisposable
         using var c = Cmd("SELECT count(*) FROM records WHERE session=$p0 AND mid IN (SELECT value FROM json_each($p1))", id, JsonSerializer.Serialize(keys));
         return (long)c.ExecuteScalar()!;
     }
+    internal Dictionary<string,(int Role,string Who,bool Event)> SavedIdentities(string id)
+    {
+        using var command = Cmd("SELECT mid,role,who,event FROM records WHERE session=$p0",id);
+        using var reader = command.ExecuteReader();
+        var result = new Dictionary<string,(int,string,bool)>();
+        while (reader.Read()) result.Add(reader.GetString(0),(reader.GetInt32(1),reader.GetString(2),reader.GetBoolean(3)));
+        return result;
+    }
     public bool AllKnown(string id, string[] keys) => Known(id, keys) == keys.Length;
     public bool AnyKnown(string id, string[] keys) => Known(id, keys) > 0;
     public bool Has(string id, string key)

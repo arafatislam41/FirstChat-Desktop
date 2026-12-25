@@ -8,7 +8,7 @@ Uninstall through Windows Settings or remove the extracted folder after exit. Us
 
 ## Upgrade from Beta 1
 
-1. For Beta 1, 2 or 3, use **Stop & save** on the active task and **Exit** in the tray. Keep the existing local profile and history.
+1. Use **Stop & save** on the active task. For Beta 4 and later, create a backup in **Privacy & data**. Select **Exit** in the tray. Keep the existing local profile and history.
 2. Download the Beta 5 Setup or extract the entire portable ZIP into a new folder. Verify the matching file in PowerShell from the download directory.
 
 ```powershell
@@ -16,7 +16,7 @@ Get-FileHash -Algorithm SHA256 .\FirstChat-Desktop-Setup-v1.0.0-beta.5-x64.exe
 Get-FileHash -Algorithm SHA256 .\FirstChat-Desktop-v1.0.0-beta.5-x64.zip
 ```
 
-3. Run Setup or start the extracted executable. Check the version in **About** before resuming. Both editions share the Windows user's data. Avoid running two copies together.
-4. In **History**, choose the saved count for the correct conversation. **Resume** checks the saved message IDs. If they cannot be confirmed, keep the partial result and start a separate full count. Never add partial totals together.
+3. Run Setup or start the extracted executable. If a development build already displays Beta 5, install the published build manually. Check the version in **About** before resuming. Both editions share the Windows user's data. Avoid running two copies together.
+4. In **History**, choose the saved count for the correct conversation. **Resume** checks the saved message IDs. For stalled counts use **Verify and resume** on the dashboard or in Task manager. A saved-range check may traverse the earlier pages again and starts over if interrupted. If they cannot be confirmed, keep the partial result and start a separate full count. Never add partial totals together.
 
 The portable build passed synthetic smoke tests. For Beta 4 and later, use Privacy → Save backup before an upgrade. Only restore your own backup from this Windows user. Restoring skips existing sessions. Save important reports separately before upgrading.

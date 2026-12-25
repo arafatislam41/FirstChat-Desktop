@@ -1,5 +1,11 @@
 # Architecture
 
+## Beta 5 · Saved-range verification
+
+A stopped count with an interior discrepancy records the disputed ID hashes in the protected checkpoint. An empty review list still represents a pending check, including on a legacy stalled count with no specific pending slot. A second counter uses a disposable SQLite database in memory and the original participant scope. The adapter clips the transcript between the original newest record and the oldest saved edge. Its synthetic end condition applies only to that interval.
+
+Before resuming normal counting, the review requires all stored identities, sender roles, participant hashes and event flags to agree. It also checks the relative order within visible saved anchors. Extra records require repeated observations between consistent neighbours. The original store commits any verified additions, revised boundaries and cleared review flag together. Interruptions preserve the saved total and restart verification on the next resume. The original scan still needs its own end-of-history evidence.
+
 ## Beta 5 · Stable observations
 
 The DOM reader collects candidate gaps and readable rows during one synchronous observation. It filters quoted content, decorative controls and hidden duplicates of visible IDs. A marker with no ID between two known neighbours can be resolved only by a unique insertion. Newly mounted media participates in resize tracking. The app treats stability as a scheduling hint. It does not certify history by time or scroll position.

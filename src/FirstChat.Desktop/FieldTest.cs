@@ -8,6 +8,9 @@ internal static class FieldTest{
  var window=new MessengerWindow(Paths.Root){Width=Math.Min(1400,SystemParameters.WorkArea.Width),CanExit=true,ShowActivated=false,ShowInTaskbar=false};
  try{
  bool limited=args.Contains("--limited");
+ bool review=limited && args.Contains("--review-copy");
+ var local=Path.Combine(AppContext.BaseDirectory,"isolated-count.db");
+ Checkpoint? sample=null;
  var vm=limited?null:new Coordinator();
  if(vm!=null)vm.Settings.Names=false;
  string? selected=vm?.Selected;
@@ -29,7 +32,7 @@ internal static class FieldTest{
  if(!args.Contains("--fresh-control")) resumeId=matches.Single().Id;
  Log("Verified stopped checkpoint and selected conversation");
  }
- if(limited){
+ if(limited && !review){
      var previous=args.SingleOrDefault(a=>a.StartsWith("--prior="))?[8..];
      if(previous==null || !File.Exists(previous)){ Log("Missing prior sample");return; }
      using var prior=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{
@@ -42,6 +45,14 @@ internal static class FieldTest{
          Log("Selection changed. Test skipped.");return;
      }
      Log("Prior sample matched the selected conversation");
+ }
+ if(review){
+         if(!File.Exists(local)){Log("Missing test copy");return;}
+         using var copy=new Store(local);
+         sample=copy.Recent().SingleOrDefault();
+         if(sample==null || sample.Thread!=selected || sample.State!="STALLED" || sample.Mode!="Count" ||
+             sample.Logged!=0 || !copy.MatchesTotals(sample)){Log("Ineligible sample");return;}
+         Log($"Isolated snapshot verified total={sample.Total} edge={sample.Previous.Length} tip={sample.Latest.Length}");
  }
  window.Busy=true;window.Show();await window.Start(false);
  var host=window.Host;
@@ -60,8 +71,7 @@ internal static class FieldTest{
  Log($"Confirmed stored selection. Records={batch.Rows.Length} stable={batch.Rows.Count(x=>x.Stable)} self={batch.Rows.Count(x=>x.Mine)} unknown={batch.Rows.Count(x=>x.Role==0)}");
  if(args.Contains("--hide"))window.Hide();
  if(args.Contains("--limited")){
-    string local=Path.Combine(AppContext.BaseDirectory,"isolated-count.db");
-    using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(150));
+    using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(review?2400:150));
     async Task<Checkpoint> Count(Checkpoint start,long cap){
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
         using var db=new Store(local);
@@ -69,13 +79,20 @@ internal static class FieldTest{
         ctrl.Settle=(ms,ct)=>host.Settle(selected,ms,ct,ctrl.CanPollEarly);
         int reads=0;
         var cp=await new Counter(host,db,ctrl,p=>{
-            if(++reads%15==0)Log($"phase={p.Session.State} total={p.Session.Total} pending={p.Session.Awaiting}");
+            if(++reads%40==0 || p.Session.State=="STALLED" || p.Detail.StartsWith("Review stopped:"))
+                Log($"phase={p.Session.State} total={p.Session.Total} pending={p.Session.Awaiting} "+
+                    (p.Detail.StartsWith("Rechecking saved range ") || p.Detail.StartsWith("Review stopped:") || p.Session.State=="STALLED" ? p.Detail : ""));
             if(p.Session.Total>=cap)stop.Cancel();
         }).Run(start,false,stop.Token);
         if(db.Messages(cp.Id).Length!=0 || !db.MatchesTotals(cp) || !cp.Balanced)
            throw new InvalidDataException("Check failed");
         Log($"Saved state={cp.State} total={cp.Total} unknown={cp.Unknown} voice={cp.Voices} shares={cp.Shares} pending={cp.Awaiting} totalsVerified=True log=off");
         return cp;
+    }
+    if (review && sample!=null){
+        var checkedRange=await Count(sample,sample.Total+24);
+        Log($"Recheck complete={checkedRange.Review==null} recovered={checkedRange.Recovered-sample.Recovered} advanced={checkedRange.Total>sample.Total && checkedRange.Id==sample.Id}");
+        return;
     }
     var first=await Count(Checkpoint.New(selected),160);
     if(first.State!="CANCELLED" || limit.IsCancellationRequested || first.Total==0)return;

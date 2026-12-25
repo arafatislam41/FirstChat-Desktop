@@ -1,5 +1,6 @@
 # 1.0.0-beta.5 · [Windows prerelease](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.5)
 
+- Recover stalled counts from Task manager or Dashboard. Verify saved IDs, senders and boundary order before merging any confirmed interior messages. Keep the original total on cancellation or disagreement.
 - Retain unresolved render evidence across process interruption and withhold completion until the ordered records are verified.
 - Correct late album item counts and recheck conflicting senders. Preserve the existing scan when an incremental update cannot be verified.
 - Offer earlier polling after three stable observations, opt-in for Balanced and Performance.

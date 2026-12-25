@@ -108,7 +108,8 @@ public sealed partial class Shell
                 if (s==null) return;
                 long[] values=[s.Total,s.Mine,s.Other,s.Unknown,s.Awaiting];
                 for(int i=0;i<values.Length;i++) numbers[i].Text=values[i].ToString("N0");
-                numbers[4].Foreground = s.Awaiting>0 ? Warning : Text;
+                numbers[4].Text=PendingLabel(s);
+                numbers[4].Foreground = s.Awaiting>0 || s.State=="STALLED" ? Warning : Text;
                 long[] counts = [s.PhotoMessages,s.Voices,s.Reels,s.Links];
                 for(int i=0;i<counts.Length;i++)
                 {
@@ -168,6 +169,7 @@ public sealed partial class Shell
             };
             bar.Background = s?.Awaiting > 0 || s?.State is "STALLED" or "FAILED" ? Warning : Accent;
             title.Text = active ? vm.Paused ? vm.PauseAcknowledged ? L("Paused","বিরতি") : L("Pausing safely…","বিরতি নেওয়া হচ্ছে…") :
+                s?.Review != null ? L("Verifying saved history","সেভ করা অংশ যাচাই চলছে") :
                 s?.Awaiting > 0 ? L("Checking missing rows","অসম্পূর্ণ বার্তা যাচাই চলছে") :
                 L("Counting messages","গণনা চলছে")
                 : vm.UpdateStopped && s?.Id == vm.Last?.Id && s!=null ? L("Update stopped","আপডেট থেমেছে")
@@ -178,13 +180,15 @@ public sealed partial class Shell
                 : active ? message!.Text
                 : vm.Message is "WAITING_FOR_LOGIN" or "FAILED" || vm.Message.StartsWith("WAITING_FOR_LOGIN") ? message!.Text
                 : vm.UpdateStopped && s?.Id == vm.Last?.Id && s!=null ? L("Previous result preserved. Review the chat before retrying.","আগের ফল সংরক্ষিত আছে। পুনরায় চেষ্টা করার আগে চ্যাট মিলিয়ে নিন।")
+                : s is {State:"STALLED"} && vm.Last?.Id==s.Id && vm.Message.StartsWith("STALLED  ·  ") ? message!.Text
+                : s?.Review!=null ? L("The saved total stays fixed until all prior records match.","আগের সব রেকর্ড না মেলা পর্যন্ত মোট স্থির থাকবে।")
                 : s?.Awaiting>0 ? L("A message is unresolved. Resume in the original chat to recheck it.","একটি বার্তা নিশ্চিত হয়নি। একই চ্যাটে আবার চালিয়ে যাচাই করুন।")
                 : resume ? L("Recheck the saved position before continuing.","আবার চালালে আগে সেভ করা অবস্থান মেলানো হবে।")
                 : update ? L("Update checks newer messages. Recount for older edits.","আপডেটে নতুন বার্তা যোগ হবে। পুরোনো সম্পাদনার জন্য আবার গুনুন।")
                 : s?.Mode=="Live" ? L("Only records loaded on screen were counted.","শুধু লোড করা বার্তা গণনা হয়েছে।")
                 : L("Counting stays on this PC. Choose when to start.","গণনা এই পিসিতেই হয়। আপনি চাইলে তবেই কাজ শুরু হবে।");
             action.Content = active ? vm.Paused ? L("Resume","চালান") : L("Pause","বিরতি")
-                : !selected ? L("Open Messenger","মেসেঞ্জার খুলুন") : resume ? L("Resume scan","আবার চালান")
+                : !selected ? L("Open Messenger","মেসেঞ্জার খুলুন") : resume ? (s?.Review!=null || s?.State=="STALLED" ? L("Verify and resume","যাচাই করে চালান") : L("Resume scan","আবার চালান"))
                 : update ? L("Update new messages","নতুন বার্তা গুনুন") : L("Start counting","গণনা শুরু করুন");
         };
         var tools = Row();

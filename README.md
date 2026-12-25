@@ -31,11 +31,19 @@ FirstChat Desktop counts individual messages in a conversation you select. Compa
 ## New in Beta 5
 
 - **Wait for incomplete rows.** The counter saves the position of an unresolved message slot and checks its neighbours before proceeding. Stop and resume preserves that obligation. An unverifiable slot leaves a partial result.
+- **Verify and resume.** If a saved scan stops on an unfamiliar message, select the same chat and use **Task manager → Verify and resume**. The total stays fixed while FirstChat checks the saved range. Only confirmed additions can change the total. A conflicting history stays incomplete.
 - **Faster checks on stable pages.** Enable **Settings → Check stable pages sooner** to try earlier checks after three clean observations. Balanced and Performance support this option. Eco retains its fixed delay.
 - **One dashboard for the selected chat.** Inspect saved counts, pending checks, recent throughput, recovery, and media. Resume a saved scan or update a compatible completed one.
 - **Album corrections.** Extra photos in a previously counted message update photo items. Changes to sender identity or event classification require verification.
 
 In 30 paired synthetic replays per size, earlier checks reduced median time by **23.53%** for 1,000 messages and **27.01%** for 10,000. All 120 runs matched the expected IDs and sender totals. A real Messenger chat can load at a different speed. See the [Beta 5 test record](docs/TESTING.md) and [raw replay results](docs/beta5-replay.csv). All screenshots use artificial data.
+
+<details>
+<summary>Recovering a stopped count in Task manager</summary>
+
+![Verify and resume on a synthetic saved count](assets/saved-review.png)
+
+</details>
 
 ## Features from Beta 4
 
@@ -94,7 +102,8 @@ Use only conversations you have permission to process. Sign in on the provider p
 
 | Test | Result |
 | --- | --- |
-| Beta 5 unit tests | 117 passed, 0 failed |
+| Beta 5 unit tests | 129 passed, 0 failed |
+| Beta 5 saved history | 4,800 expected messages, two missed IDs recovered, 65 later arrivals excluded |
 | Beta 5 generated cases | 15,000 expected outcomes, including 4,000 successful resumptions |
 | Beta 5 delayed placeholder | 100 of 100 in the controlled 2-second delay case that returned 99 on Beta 4 |
 | Beta 5 storage | 1,100,000 records, 11,000 inserted repeats, zero missing records or sender errors |
