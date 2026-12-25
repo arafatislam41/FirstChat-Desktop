@@ -37,13 +37,44 @@ function mediaKind(node, labelled) {
       (own('audio').length && !own('a[download]').length && declared !== 'file')) return 'voice';
   return declared;
 }
-export function readBatch(log) {
-  const rows = [...log.querySelectorAll(selector)].filter(
-    (n) =>
-      !n.parentElement?.closest(selector) &&
-      !n.closest('blockquote,[data-quoted-message],[aria-hidden=true],[role=separator],[role=progressbar]') &&
-      n.getClientRects().length,
-  );
+// Collect evidence and rows in one synchronous read. A mounted slot without
+// a layout box is evidence of work left, never a counted message.
+export function readBatch(log, gaps = []) {
+  const marker = '[role=progressbar],[aria-busy=true]';
+  const slots = [...log.querySelectorAll(selector + ',' + marker)].filter(n =>
+    !n.parentElement?.closest(selector) &&
+    !n.closest('blockquote,[data-quoted-message],[aria-hidden=true],[role=separator]'));
+  const rows = [], visibleIds = new Set(), pending = [];
+  for (const node of slots) {
+    const id = node.dataset.messageId;
+    const loading = node.matches(marker) || node.closest('[role=progressbar]');
+    if (loading || !node.getClientRects().length) {
+      if (id || (!loading && node.matches(messageLabel)) || (loading && node.getClientRects().length))
+        pending.push(node);
+      continue;
+    }
+    rows.push(node);
+    if (id) visibleIds.add(id);
+  }
+  if (pending.length) {
+    const ids = slots.map(n => n.dataset.messageId || null);
+    const seen = new Set();
+    let previous = null;
+    const next = new Array(ids.length);
+    for (let i = ids.length - 1, right = null; i >= 0; i--) {
+      next[i] = right;
+      if (ids[i]) right = ids[i];
+    }
+    const hidden = new Set(pending);
+    slots.forEach((node, i) => {
+      const id = ids[i];
+      if (hidden.has(node) && (id ? !visibleIds.has(id) && !seen.has(id) : previous && next[i])) {
+        gaps.push({left: previous, id, right: next[i]});
+        if (id) seen.add(id);
+      }
+      if (id && (!hidden.has(node) || !visibleIds.has(id))) previous = id;
+    });
+  }
   // Pair accessibility controls only with their own bubble. An adjacent
   // unlabelled photo or shared post is still a separate message.
   const pairs = new Map();
@@ -70,6 +101,7 @@ export function readBatch(log) {
       const own = selector => [...node.querySelectorAll(selector)].filter(
         n => !n.closest('blockquote,[data-quoted-message],[aria-hidden=true]'));
       const photos = own('img[alt="Photo" i],img[alt="ছবি"],img[alt^="May be an image" i],a[href*="/photo"] img');
+      const photoItems = new Set(photos.map(img => img.closest('a[href*="/photo"]') || img));
       const links = [
         ...(node.matches?.('a[href]') ? [node] : []),
         ...own('a[href]'),
@@ -85,12 +117,12 @@ export function readBatch(log) {
           ),
       );
       const type = mediaKind(node, labelled) ||
-        (reel ? 'reel' : links.some(h=>/\/posts\//.test(h)) ? 'post' :
+        (own('a[download]').length ? 'file' : reel ? 'reel' : links.some(h=>/\/posts\//.test(h)) ? 'post' :
          link ? 'link' : own('video').length ? 'video' :
          own('audio').length ? 'audio' : own('img[alt="Sticker"]').length ? 'sticker' :
          photos.length ? 'photo' : 'text');
       return {
-        photoCount: type === 'photo' ? photos.length : 0,
+        photoCount: type === 'photo' ? photoItems.size : 0,
         id: node.getAttribute('data-message-id') || undefined,
         sender:
           node.getAttribute('data-is-self') === 'true' || /^(you|আপনি)$/i.test(sender || '')

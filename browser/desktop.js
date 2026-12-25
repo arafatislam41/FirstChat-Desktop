@@ -7,9 +7,19 @@ import {state} from './storage/storage-manager.js'
 let observed, changes, sizes, last=0, removed=[], overflow=false
 // Keep only adjacent IDs, never DOM objects or message bodies. A removal
 // between observations is evidence to recheck, not a new counted row.
+function trackMedia(node,add){
+ if(node.nodeType!==1 || !sizes)return
+ const track=el=>add?sizes.observe(el):sizes.unobserve(el)
+ if(node.matches('img,video,audio'))track(node)
+ for(const el of node.querySelectorAll('img,video,audio'))track(el)
+}
 function recordChanges(records){
  if(records.length)last=performance.now()
  for(const r of records){
+   if(r.type==='childList'){
+     for(const n of r.removedNodes)trackMedia(n,false)
+     for(const n of r.addedNodes)trackMedia(n,true)
+   }
    if(r.type!=='childList'||!r.removedNodes.length||r.target.closest?.('blockquote,[data-quoted-message],[data-message-id]'))continue
    const left=r.previousSibling?.dataset?.messageId, right=r.nextSibling?.dataset?.messageId
    if(!left||!right)continue
@@ -23,14 +33,16 @@ function recordChanges(records){
 }
 function watch(log) {
  if(observed===log)return
+ if(changes)recordChanges(changes.takeRecords())
  changes?.disconnect()
  sizes?.disconnect()
  observed=log
  const mark=()=>{last=performance.now()}
- removed=[];overflow=false
+ overflow=overflow||removed.length>0
+ removed=[]
  changes=new MutationObserver(recordChanges)
  changes.observe(log,{subtree:true,childList:true,characterData:true,attributes:true,
-   attributeFilter:['data-message-id','data-message-type','aria-busy','src','aria-label','href','data-call-type','data-voice-message','alt','data-sender']})
+   attributeFilter:['data-message-id','data-message-type','aria-busy','src','aria-label','href','data-call-type','data-voice-message','alt','data-sender','aria-hidden','hidden','data-is-self','download']})
  sizes=new ResizeObserver(mark)
  sizes.observe(log)
  for(const el of log.querySelectorAll('video,img,audio').values())sizes.observe(el)
@@ -90,18 +102,19 @@ export function run(q){
     dialog.getClientRects().length && !dialog.contains(log) &&
     (dialog.querySelector('[data-call-type]') || [dialog,...dialog.querySelectorAll('[aria-label]')].some(n=>
       /incoming call|answer call|decline call|end call|incoming (audio|video) call|কল ধরুন|কল শেষ|ইনকামিং কল/i.test(n.getAttribute('aria-label')||''))))
- const rows=readBatch(log).map(x=>{
+ const gaps=[]
+ const rows=readBatch(log,gaps).map(x=>{
     const c=classifyMessageRecord(x)
     const explicit=['photo','video','audio','voice','sticker','gif','file','link','post','reel','reply','forwarded','edited','attachment','audio-call','video-call','missed-call','reaction','system','unsent','deleted']
     const kind=!c.countable && c.eventKind!=='system'?c.eventKind:explicit.includes(x.type)?x.type:x.hint??(c.countable?c.kind==='text'&&/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content)?'emoji':c.kind:c.eventKind)
     return {id:x.id,photoCount:x.photoCount,sender:x.sender,mine:x.sender==='You',time:x.timestamp?String(x.timestamp):null,kind,text:x.id&&!q.logText?null:x.content,media:x.media??x.type}
  })
  recordChanges(changes.takeRecords())
- const busy=callOverlay||!sample.noLoading||log.matches('[aria-busy=true]')
+ const busy=callOverlay||gaps.length>0||!sample.noLoading||log.matches('[aria-busy=true]')
  const transient=busy?[]:removed.splice(0)
  const lost=overflow
  if(!busy)overflow=false
- return {route:here,rows,transient,lost,bottom:Math.abs(box.scrollTop-end)<3,top:Math.abs(box.scrollTop-top)<3,
+ return {route:here,rows,transient,lost,gaps,bottom:Math.abs(box.scrollTop-end)<3,top:Math.abs(box.scrollTop-top)<3,
  evidence:!!(sample.atBoundary&&sample.noLoading&&!sample.restricted&&sample.earliestTimestamp&&(sample.profileHeader||sample.introduction)),
  position:box.scrollTop,height:box.scrollHeight,callActive:callOverlay,busy,reverse}
 }

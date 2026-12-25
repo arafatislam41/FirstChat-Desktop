@@ -28,10 +28,35 @@ public static class Token
         return uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
     }
 }
-public record Frame(string Route, Item[] Rows, bool Bottom, bool Top, bool Evidence, bool Busy, bool Reverse, double Position = 0, double Height = 0, bool CallActive = false, string[][]? Transient = null, bool Lost = false);
-public record Checkpoint(string Id, string Thread, string Mode, string[] Latest, string[] Previous, long Total = 0, long Mine = 0, long Other = 0, long Unknown = 0, long Duplicates = 0, bool Ambiguous = false, long Seconds = 0, string State = "CREATED", long Updated = 0, string? Cursor = null, long? Oldest = null, long? Newest = null, long LastProgress = 0, long Recovered = 0, long Gaps = 0, long Batches = 0, string[][]? Anchors = null, long SeenAgain = 0, string? ParticipantScope = null, long Voices = 0, long Calls = 0, long Shares = 0, long Revision = 0, string[]? Pending = null, string? PendingProof = null, int PendingCount = 0, int Protocol = 0, long Corrections = 0, long Restarts = 0, long Logged = 0, long Photos = 0)
+public sealed record RenderGap(string? Left, string? Id, string? Right)
 {
-    public static Checkpoint New(string thread, string mode = "Count") => new(Guid.NewGuid().ToString("N"), thread, mode, [], [], Protocol: 4);
+    public RenderGap AsKeys()
+    {
+        static string? Key(string? id) => id switch
+        {
+            null => null,
+            { Length: > 0 and <= 1024 } => "I" + Token.Hash(id),
+            _ => throw new CoverageException("Invalid gap")
+        };
+        return new(Key(Left), Key(Id), Key(Right));
+    }
+
+    public int Locate(string[] keys)
+    {
+        int left = Left == null ? -1 : Array.IndexOf(keys, Left);
+        int right = Right == null ? keys.Length : Array.IndexOf(keys, Right);
+        if (Left != null && left < 0 || right < 0) return -1;
+        // Without an ID only a unique insertion can explain the loading marker.
+        int at = Id != null ? Array.IndexOf(keys, Id)
+            : Left != null && Right != null && right == left + 2 ? left + 1 : -1;
+        return at > left && at < right ? at : -1;
+    }
+}
+public record Frame(string Route, Item[] Rows, bool Bottom, bool Top, bool Evidence, bool Busy, bool Reverse, double Position = 0, double Height = 0, bool CallActive = false, string[][]? Transient = null, bool Lost = false, RenderGap[]? Gaps = null);
+public record Checkpoint(string Id, string Thread, string Mode, string[] Latest, string[] Previous, long Total = 0, long Mine = 0, long Other = 0, long Unknown = 0, long Duplicates = 0, bool Ambiguous = false, long Seconds = 0, string State = "CREATED", long Updated = 0, string? Cursor = null, long? Oldest = null, long? Newest = null, long LastProgress = 0, long Recovered = 0, long Gaps = 0, long Batches = 0, string[][]? Anchors = null, long SeenAgain = 0, string? ParticipantScope = null, long Voices = 0, long Calls = 0, long Shares = 0, long Revision = 0, string[]? Pending = null, string? PendingProof = null, int PendingCount = 0, int Protocol = 0, long Corrections = 0, long Restarts = 0, long Logged = 0, long Photos = 0, RenderGap[]? Rendering = null, bool UpdatedOnly = false, string? StartTip = null, long PhotoMessages = 0, long Links = 0, long Reels = 0)
+{
+    public static Checkpoint New(string thread, string mode = "Count") => new(Guid.NewGuid().ToString("N"), thread, mode, [], [], Protocol: 5);
+    public int Awaiting => PendingCount + (Rendering?.Length ?? 0);
     public bool Balanced => Total == Mine + Other + Unknown;
 }
 public record Alignment(int Shared, int Take, bool Gap, bool Uncertain);
@@ -49,7 +74,7 @@ public static class MessageIdentityEngine
         var best = group.First();
         foreach (var row in group.Skip(1))
         {
-            if (row.Role != best.Role || row.Event != best.Event)
+            if (row.Role != best.Role || row.Event != best.Event || row.Role == 2 && row.Sender != best.Sender)
                 throw new CoverageException("Conflicting sender or event");
             if (row.Kind == best.Kind)
             {
@@ -104,12 +129,22 @@ public sealed class ScanControl
 {
     public Func<int, CancellationToken, Task> Delay { get; init; } = Task.Delay;
     public Func<int, CancellationToken, Task>? Settle;
+    int cleanReads;
+    public bool CanPollEarly => cleanReads >= 3 && !Paused;
+    public void ObserveClean(bool clean) => cleanReads = clean ? Math.Min(cleanReads + 1, 3) : 0;
     public volatile bool Paused;
+    public volatile bool PauseAcknowledged;
     public volatile int Interval = 550;
     public async Task Wait(int ms, CancellationToken ct)
     {
+        if (ms > 0 || Paused) ObserveClean(false);
         await Delay(ms, ct);
-        while (Paused) await Task.Delay(200, ct);
+        if (Paused)
+        {
+            PauseAcknowledged = true;
+            try { while (Paused) await Task.Delay(100, ct); }
+            finally { PauseAcknowledged = false; }
+        }
         ct.ThrowIfCancellationRequested();
     }
 }

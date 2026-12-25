@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Windows;
 using Frame = FirstChat.Frame;
 
-class Probe
+partial class Probe
 {
     static readonly string Route = Browser.Fixture;
     static readonly string Folder = Path.GetFullPath("artifacts/replay-" + Guid.NewGuid().ToString("N"));
@@ -112,6 +112,12 @@ class Probe
         using var host = new Browser(true);
         var w = new Window { ShowInTaskbar = false, ShowActivated = false, WindowState = WindowState.Minimized, Content = host.View };
         w.Show(); await host.Init(Path.Combine(Folder, "fixture")); await host.FixturePage(Diagnostics.Fixture(40)); w.Hide();
+        var args = Environment.GetCommandLineArgs();
+        if (args.Contains("--regression") || args.Contains("--pairs"))
+        {
+            await GuardedReplay(host, store, args.Contains("--pairs"));
+            return;
+        }
         foreach (bool adaptive in new[] { true, false })
         {
             await host.FixturePage(Diagnostics.Fixture(40, 960));

@@ -61,7 +61,7 @@ public sealed partial class Shell
             }
             else if (autoPaused) { autoPaused = false; if (browser.Host?.Current == vm.Active?.Route) vm.Pause(false, automatic:true); else vm.Message = "Check the original conversation before resuming"; }
         }
-        Update();
+        if (IsVisible) Update();
     }
     async void OpenBrowser(string? url = null)
     {
@@ -121,7 +121,7 @@ public sealed partial class Shell
             if (opt.Awake) { SetThreadExecutionState(0x80000001); awake = true; }
             autoPaused = false;
             var task = vm.Run(job, browser.Host, files, self);
-            Go(7); result = await task;
+            Go(job.Mode is "Count" or "Scroll" or "Update" ? 0 : 7); result = await task;
             // One fresh controller after browser failure. Only resume a validated
             // checkpoint on the selected thread and never restart a cancelled job.
             if (result is {State:"STALLED", Mode:"Count", Previous.Length:>0} &&
@@ -154,7 +154,7 @@ public sealed partial class Shell
             }
             Update();
             if (waitingExit) Exit();
-            else if (page == 7) Go(7);
+            else if (page is 0 or 7) Go(page);
         }
         if (!vm.QueuePaused && !waitingExit && vm.Queue.Count > 0) RunQueue();
     }
@@ -250,7 +250,7 @@ public sealed partial class Shell
         try
         {
             var s=vm.Last ?? vm.History.FirstOrDefault();
-            var data = new { version="1.0.0-beta.4", s?.State, s?.PendingCount, s?.Gaps, s?.Recovered, s?.Restarts,
+            var data = new { version="1.0.0-beta.5", s?.State, s?.Awaiting, s?.Gaps, s?.Recovered, s?.Restarts,
                 s?.Corrections, s?.Batches, s?.Seconds, s?.Balanced, s?.Protocol, vm.Offline, vm.Suspended };
             File.WriteAllText(dialog.FileName,JsonSerializer.Serialize(data, new JsonSerializerOptions{WriteIndented=true}));
             vm.Message=L("Health report saved", "ডায়াগনস্টিক রিপোর্ট রাখা হয়েছে");

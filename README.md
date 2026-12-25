@@ -10,12 +10,12 @@
 ![Windows](https://img.shields.io/badge/Windows-x64-0078d4)
 ![.NET](https://img.shields.io/badge/.NET-10-512bd4)
 [![License](https://img.shields.io/badge/license-MIT-168272)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.0--beta.4-orange)](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.4)
+[![Version](https://img.shields.io/badge/version-1.0.0--beta.5-orange)](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.5)
 ![Downloads](https://img.shields.io/github/downloads/arafatislam41/FirstChat-Desktop/total)
 
-**Beta 4 · [What changed](docs/RELEASE.md) · [Upgrade from earlier betas](docs/INSTALL.md#upgrade-from-beta-1)**
+**Beta 5 · [What changed](docs/RELEASE.md) · [Upgrade from earlier betas](docs/INSTALL.md#upgrade-from-beta-1)**
 
-**[Download installer](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.4/FirstChat-Desktop-Setup-v1.0.0-beta.4-x64.exe) · [Portable ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.4/FirstChat-Desktop-v1.0.0-beta.4-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.4/SHA256SUMS.txt)**
+**[Download installer](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.5/FirstChat-Desktop-Setup-v1.0.0-beta.5-x64.exe) · [Portable ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.5/FirstChat-Desktop-v1.0.0-beta.5-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.5/SHA256SUMS.txt)**
 
 [বাংলা নির্দেশিকা](README.bn.md) · [Installation](docs/INSTALL.md) · [Known limitations](docs/RELEASE.md) · [Privacy](PRIVACY.md)
 
@@ -26,9 +26,18 @@ FirstChat Desktop counts individual messages in a conversation you select. Compa
 > [!IMPORTANT]
 > **Beta for personal analysis.** Local tests passed for counting, tray operation and exports. A limited live scan resumed and added further records before a planned stop. Full counts remain unverified. Search stalled in Beta 1. Check coverage before relying on totals or dates. The Windows binaries are unsigned.
 
-![Dashboard with synthetic data](assets/dashboard.png)
+![Dashboard with synthetic data](assets/dashboard-review.png)
 
-## New in Beta 4
+## New in Beta 5
+
+- **Wait for incomplete rows.** The counter saves the position of an unresolved message slot and checks its neighbours before proceeding. Stop and resume preserves that obligation. An unverifiable slot leaves a partial result.
+- **Faster checks on stable pages.** Enable **Settings → Check stable pages sooner** to try earlier checks after three clean observations. Balanced and Performance support this option. Eco retains its fixed delay.
+- **One dashboard for the selected chat.** Inspect saved counts, pending checks, recent throughput, recovery, and media. Resume a saved scan or update a compatible completed one.
+- **Album corrections.** Extra photos in a previously counted message update photo items. Changes to sender identity or event classification require verification.
+
+For test scope and limitations, read the [Beta 5 test record](docs/TESTING.md). All screenshots use artificial data.
+
+## Features from Beta 4
 
 - **Unresolved messages survive a restart.** When an ID appears briefly inside a saved window, the app keeps the unconfirmed sequence. If it disappears, counting stops with a partial result. Resume that scan to recheck it.
 - **Media attribution** groups compatible duplicate players, filters quoted shares and lists observed photo items separately from the number of messages. Several delayed media types can be corrected together.
@@ -48,7 +57,7 @@ FirstChat Desktop counts individual messages in a conversation you select. Compa
 
 ## What happens when a scan is interrupted?
 
-| During a full count | Beta 4 behavior |
+| During a full count | Beta 5 behavior |
 | --- | --- |
 | A new message arrives | The scan keeps its original cutoff. Choose **Update new messages** after completion to include later arrivals. |
 | A recognized call dialog appears | The app waits without scrolling or increasing the count. Call records are separate from messages. |
@@ -85,7 +94,11 @@ Use only conversations you have permission to process. Sign in on the provider p
 
 | Test | Result |
 | --- | --- |
-| Local Beta 4 suite | 106 passed, 0 failed |
+| Beta 5 unit tests | 117 passed, 0 failed |
+| Beta 5 generated cases | 15,000 expected outcomes, including 4,000 successful resumptions |
+| Beta 5 delayed placeholder | 100 of 100 in the controlled 2-second delay case that returned 99 on Beta 4 |
+| Beta 5 storage | 1,100,000 records, 11,000 inserted repeats, zero missing records or sender errors |
+| Beta 5 dashboard | Light, dark, Bengali, selected-session isolation, pause and resume tested |
 | Briefly visible messages | 0 false completions in 8 interior positions, with recovery after reopening |
 | Generated scenarios | 10,000 cases, including 2,000 resumptions after safe stops |
 | Delayed rows | All nine positions tested returned 10 of 10, including both voice messages |
@@ -96,9 +109,9 @@ Use only conversations you have permission to process. Sign in on the provider p
 | Beta 1 Windows 11 x64 packaging | Setup, reinstall, uninstall and portable launch passed |
 | Beta 1 live Messenger | Partial background count and pause/resume verified. Full accuracy remains unverified. |
 
-In five local WebView2 replays per mode, median time for 1,000 messages was **47.747 seconds** with adaptive settling and **140.683 seconds** with fixed base delays. Each run observed 500 self sends. Actual Messenger loading and recovery may take much longer.
+In five earlier Beta 4 WebView2 replays per mode, median time for 1,000 messages was **47.747 seconds** with adaptive settling and **140.683 seconds** with fixed base delays. Each run observed 500 self sends. Actual Messenger loading and recovery may take much longer.
 
-Two separate hidden-window tests on a development build matched all 283,060 expected synthetic records in two hours and all 1,133,220 in eight hours. The [clean Windows upgrade test](https://github.com/arafatislam41/FirstChat-Desktop/actions/runs/51650213740) also passed.
+Two separate hidden-window tests on a Beta 4 development build matched all 283,060 expected synthetic records in two hours and all 1,133,220 in eight hours. The [clean Windows upgrade test](https://github.com/arafatislam41/FirstChat-Desktop/actions/runs/51650213740) also passed.
 
 These benchmarks exclude live network delays. All screenshots use synthetic records. [Test methods](docs/TESTING.md) · [Raw benchmark data](docs/performance.json) · [Roadmap](ROADMAP.md)
 

@@ -1,11 +1,11 @@
 [Setup]
 AppId={{86B11339-771B-43D7-AB30-DDA6E361F0E7}
 AppName=FirstChat Desktop
-AppVersion=1.0.0-beta.4
+AppVersion=1.0.0-beta.5
 AppPublisher=Md. Arafat Islam
 AppPublisherURL=https://github.com/arafatislam41
-VersionInfoVersion=1.0.0.4
-VersionInfoProductVersion=1.0.0.4
+VersionInfoVersion=1.0.0.5
+VersionInfoProductVersion=1.0.0.5
 VersionInfoCompany=Md. Arafat Islam
 DefaultDirName={localappdata}\Programs\FirstChat Desktop
 DefaultGroupName=FirstChat Desktop
@@ -15,7 +15,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 DisableProgramGroupPage=yes
 OutputDir=..\artifacts
-OutputBaseFilename=FirstChat-Desktop-Setup-v1.0.0-beta.4-x64
+OutputBaseFilename=FirstChat-Desktop-Setup-v1.0.0-beta.5-x64
 SetupIconFile=..\assets\FirstChat.ico
 UninstallDisplayIcon={app}\FirstChat.Desktop.exe
 Compression=lzma2/fast

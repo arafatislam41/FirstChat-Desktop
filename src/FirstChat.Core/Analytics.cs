@@ -4,10 +4,12 @@ namespace FirstChat;
 public sealed class Analytics
 {
     public required Checkpoint Summary { get; init; }
-    public string Version => "1.0.0-beta.4";
+    public string Version => "1.0.0-beta.5";
     public DateTime GeneratedUtc { get; } = DateTime.UtcNow;
     public string Coverage => Summary.PendingCount > 0 ? "Partial • unresolved IDs remain. Resume the original scan." :
-        Summary.Protocol < 4 ? "Older verification rules. Recount to use Beta 4 checks." :
+        Summary.Protocol < 5 ? "Older verification rules. Recount to use Beta 5 checks." :
+        Summary.State != "COMPLETED" ? "Partial • history not fully verified" :
+        Summary.UpdatedOnly && Summary.Mode != "Hybrid" ? "Updated newer messages only. Older edits and deletions were not rechecked." :
         Summary.Mode == "Hybrid" ? "Selected export plus verified newer records. Earlier gaps and sender aliases may remain." : Summary.Mode == "Import" ? "Selected export only. Missing or unidentifiable records may affect totals." : Summary.State == "COMPLETED" && Summary.Unknown>0 ? "Accessible history only. Some senders are unknown." : Summary.State == "COMPLETED" ? "Accessible history only. Deleted, unsynced and older edited records may differ." : "Partial • history not fully verified";
     public SortedDictionary<string, long> People { get; } = new();
     public SortedDictionary<string, long> Days { get; } = new();
@@ -34,7 +36,7 @@ public sealed class Analytics
     static void Add(SortedDictionary<string, long> d, string k) => d[k] = d.GetValueOrDefault(k) + 1;
     public static Analytics Compute(Store store, Checkpoint s, bool showNames)
     {
-        var a = new Analytics { Summary = s with { Thread = Token.Hash(s.Thread)[..8], Previous = [], Latest = [], Pending = null, PendingProof = null, Anchors = null, ParticipantScope = null, Cursor = null } };
+        var a = new Analytics { Summary = s with { Thread = Token.Hash(s.Thread)[..8], Previous = [], Latest = [], PendingCount = s.Awaiting, Rendering = null, StartTip = null, Pending = null, PendingProof = null, Anchors = null, ParticipantScope = null, Cursor = null } };
         DateTime? last = null; string? previous = null;
         var labels = new Dictionary<string, string>(); long replies = 0; double minutes = 0, gap = 0; int streak = 0, p = 0;
         foreach (var r in store.Records(s.Id))

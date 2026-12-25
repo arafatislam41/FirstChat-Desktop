@@ -30,6 +30,8 @@ public sealed partial class Store : IDisposable
  CREATE INDEX IF NOT EXISTS chronology ON records(session,stamp);
  CREATE TABLE IF NOT EXISTS names(session TEXT REFERENCES sessions(id) ON DELETE CASCADE,who TEXT,label BLOB,PRIMARY KEY(session,who));
  CREATE TABLE IF NOT EXISTS journal(session TEXT REFERENCES sessions(id) ON DELETE CASCADE,mid TEXT,body BLOB NOT NULL,PRIMARY KEY(session,mid)) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS albums(session TEXT, mid TEXT, items INTEGER NOT NULL,
+     PRIMARY KEY(session,mid), FOREIGN KEY(session,mid) REFERENCES records(session,mid) ON DELETE CASCADE) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,data BLOB);
  PRAGMA user_version=1;
  """);
@@ -79,12 +81,12 @@ public sealed partial class Store : IDisposable
         Exec("INSERT INTO sessions VALUES($p0,$p1,$p2,$p3,$p4) ON CONFLICT(id) DO UPDATE SET state=excluded.state,updated=excluded.updated,data=excluded.data", a.Id, Token.Hash(a.Thread), a.Updated, a.State, Vault.Seal(JsonSerializer.Serialize(a)));
         return a;
     }
-    public Checkpoint Commit(Checkpoint a, IReadOnlyList<Item> batch, string[] boundary, bool names = false, CancellationToken ct = default, string[]? latest = null)
+    public Checkpoint Commit(Checkpoint a, IReadOnlyList<Item> batch, string[] boundary, bool names = false, CancellationToken ct = default, string[]? latest = null, string[]? confirmed = null)
     {
         using var tx = db.BeginTransaction();
         active = tx; var prior = Read(a.Id);
         CheckProgress(prior, a);
-        if (latest != null) a = a with { Latest = latest };
+        if (latest != null) a = a with { Latest = latest, StartTip = null };
         if (prior == null) Write(a);
         using var log = LogText ? Cmd("INSERT INTO journal VALUES($p0,$p1,$p2)", a.Id, "", Array.Empty<byte>()) : null;
         using var insert = Cmd("INSERT INTO records VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7) ON CONFLICT(session,mid) DO NOTHING", a.Id, "", 0, "", 0L, "", 0, 0);
@@ -122,8 +124,14 @@ public sealed partial class Store : IDisposable
                     {
                         Exec("UPDATE records SET kind=$p2 WHERE session=$p0 AND mid=$p1",a.Id,row.Key,row.Kind);
                         if (row.Kind == "voice") voices++;
-                        if (row.Kind == "photo") photos += Math.Max(1, row.PhotoCount);
+                        if (row.Kind == "photo") photos += SaveAlbum(a.Id,row);
+                        a = MediaCounts(a,kind,row.Kind);
                         if (MessageIdentityEngine.Share(row.Kind) && !MessageIdentityEngine.Share(kind)) shares++;
+                    }
+                    else if (kind == "photo" && row.Kind == "photo" && row.PhotoCount > 1)
+                    {
+                        int old = AlbumSize(a.Id,row.Key);
+                        if (row.PhotoCount > old) photos += SaveAlbum(a.Id,row) - old;
                     }
                     else if (kind != row.Kind && !MessageIdentityEngine.Promotion(row.Kind, kind)) uncertain = true;
                 }
@@ -133,7 +141,8 @@ public sealed partial class Store : IDisposable
             if (row.Event) continue;
             if (row.Kind == "voice") voices++;
             if (MessageIdentityEngine.Share(row.Kind)) shares++;
-            if (row.Kind == "photo") photos += Math.Max(1, row.PhotoCount);
+            if (row.Kind == "photo") photos += SaveAlbum(a.Id,row);
+            if (MessageIdentityEngine.Share(row.Kind)) a = MediaCounts(a,null,row.Kind);
             if (log != null && !string.IsNullOrWhiteSpace(row.Text))
             {
                 log.Parameters[1].Value = p[1].Value;
@@ -143,6 +152,9 @@ public sealed partial class Store : IDisposable
             if (row.Time is long ts) { oldest = Math.Min(oldest ?? ts, ts); newest = Math.Max(newest ?? ts, ts); }
             switch (row.Role) { case 1: mine++; break; case 2: other++; break; default: unknown++; break; }
         }
+        // Clear the obligation only in a transaction containing all its records.
+        if (a.Rendering != null && confirmed is { Length: > 0 } && AllKnown(a.Id, confirmed))
+            a = a with { Rendering = null };
         if (boundary.Length > 0 && a.Mode is "Count" or "Scroll" && batch.Count > 0)
             a = a with { Batches = a.Batches + 1, Anchors = (a.Anchors ?? []).Prepend(boundary.Take(6).ToArray()).Take(12).ToArray() };
         var next = Write(a with { Photos = photos, Logged = logged, Voices = voices, Calls = calls, Shares = shares, Total = mine + other + unknown, Oldest = oldest, Newest = newest, LastProgress = mine + other + unknown > a.Total ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : a.LastProgress, Mine = mine, Other = other, Unknown = unknown, Duplicates = duplicates, Previous = boundary, Ambiguous = uncertain });
@@ -189,11 +201,29 @@ public sealed partial class Store : IDisposable
         }
         var seed = Write(saved with { Id = Guid.NewGuid().ToString("N"), Thread = route, Mode = "Hybrid", Logged = 0, ParticipantScope = source, State = "VERIFYING", Latest = ids.Take(3).Reverse().ToArray() });
         Exec("INSERT INTO records SELECT $p0,mid,role,who,stamp,kind,seconds,event FROM records WHERE session=$p1", seed.Id, source);
+        Exec("INSERT INTO albums SELECT $p0,mid,items FROM albums WHERE session=$p1", seed.Id, source);
         tx.Commit();
         return seed;
     }
     // A player that finishes rendering may clarify the type of an already
     // counted message. An event or sender change cannot use this path.
+    static Checkpoint MediaCounts(Checkpoint a, string? oldKind, string kind) => a with
+    {
+        PhotoMessages = a.PhotoMessages + (kind == "photo" ? 1 : 0),
+        Links = a.Links + (kind == "link" ? 1 : 0) - (oldKind == "link" ? 1 : 0),
+        Reels = a.Reels + (kind == "reel" ? 1 : 0)
+    };
+    int AlbumSize(string session,string key)
+    {
+        using var read = Cmd("SELECT items FROM albums WHERE session=$p0 AND mid=$p1",session,key);
+        return Convert.ToInt32(read.ExecuteScalar() ?? 1);
+    }
+    int SaveAlbum(string session,Item row)
+    {
+        if (row.PhotoCount > 1 && row.Stable)
+            Exec("INSERT OR REPLACE INTO albums VALUES($p0,$p1,$p2)",session,row.Key,row.PhotoCount);
+        return Math.Max(1,row.PhotoCount);
+    }
     public Checkpoint? ConfirmVoice(Checkpoint cp, Item row) => row.Kind == "voice" ? ConfirmMedia(cp, row) : null;
     public Checkpoint? ConfirmMedia(Checkpoint cp, Item row) => ConfirmBatch(cp, [row]);
 
@@ -208,14 +238,23 @@ public sealed partial class Store : IDisposable
             if (!row.Stable || row.Event || row.Role == 0) return null;
             row.Validate();
             using var prior = Cmd("SELECT kind FROM records WHERE session=$p0 AND mid=$p1 AND role=$p2 AND event=0", cp.Id, row.Key, row.Role);
-            if (prior.ExecuteScalar() is not string kind || !MessageIdentityEngine.Promotion(kind, row.Kind)) return null;
+            if (prior.ExecuteScalar() is not string kind) return null;
+            if (kind == "photo" && row.Kind == "photo" && cp.Protocol >= 5)
+            {
+                int old = AlbumSize(cp.Id,row.Key);
+                if (row.PhotoCount <= old) return null;
+                cp = cp with { Photos = cp.Photos + SaveAlbum(cp.Id,row) - old, Corrections = cp.Corrections + 1 };
+                continue;
+            }
+            if (!MessageIdentityEngine.Promotion(kind, row.Kind)) return null;
             using var c = Cmd("UPDATE records SET kind=$p3 WHERE session=$p0 AND mid=$p1 AND role=$p2 AND event=0", cp.Id, row.Key, row.Role, row.Kind);
             if (c.ExecuteNonQuery() != 1) return null;
+            cp = MediaCounts(cp,kind,row.Kind);
             cp = cp with
             {
                 Corrections = cp.Corrections + 1,
                 Voices = cp.Voices + (row.Kind == "voice" ? 1 : 0),
-                Photos = cp.Photos + (row.Kind == "photo" ? Math.Max(1, row.PhotoCount) : 0),
+                Photos = cp.Photos + (row.Kind == "photo" ? SaveAlbum(cp.Id,row) : 0),
                 Shares = cp.Shares + (MessageIdentityEngine.Share(row.Kind) ? 1 : 0) - (MessageIdentityEngine.Share(kind) ? 1 : 0)
             };
         }
@@ -225,25 +264,38 @@ public sealed partial class Store : IDisposable
     }
     public string? Disagreement(string id, Item row, bool hybrid)
     {
-        using var c = Cmd("SELECT role,event,kind FROM records WHERE session=$p0 AND mid=$p1", id, row.Key);
+        using var c = Cmd("SELECT role,event,kind,who FROM records WHERE session=$p0 AND mid=$p1", id, row.Key);
         using var r = c.ExecuteReader();
         if (!r.Read()) return "missing ID";
         if (r.GetBoolean(1) != row.Event) return "event classification";
         if (r.GetInt32(0) != row.Role || hybrid && row.Role == 0)
             return row.Role == 0 ? "sender unavailable" : r.GetInt32(0) == 0 ? "new sender evidence" : "conflicting sender";
-        if (!hybrid && MessageIdentityEngine.Promotion(r.GetString(2), row.Kind)) return "media classification";
+        if (!hybrid && row.Role == 2 && r.GetString(3) != Token.Hash(id + ":" + row.Sender))
+            return "conflicting sender";
+        string previous = r.GetString(2);
+        r.Close();
+        if (!hybrid && (MessageIdentityEngine.Promotion(previous, row.Kind) ||
+            previous == "photo" && row.Kind == "photo" && row.PhotoCount > 1 && row.PhotoCount > AlbumSize(id,row.Key)))
+            return "media classification";
         return null;
     }
     public bool MatchesTotals(Checkpoint cp)
     {
         using var c = Cmd("""
             SELECT count(*),coalesce(sum(role=1),0),coalesce(sum(role=2),0),coalesce(sum(role=0),0),
-                   coalesce(sum(kind='voice'),0),coalesce(sum(kind IN ('photo','link','reel','post')),0)
+                   coalesce(sum(kind='voice'),0),coalesce(sum(kind IN ('photo','link','reel','post')),0),
+                   coalesce(sum(kind='photo'),0),coalesce(sum(kind='link'),0),coalesce(sum(kind='reel'),0)
             FROM records WHERE session=$p0 AND event=0
             """, cp.Id);
         using var r = c.ExecuteReader();
-        return r.Read() && r.GetInt64(0)==cp.Total && r.GetInt64(1)==cp.Mine && r.GetInt64(2)==cp.Other &&
-            r.GetInt64(3)==cp.Unknown && r.GetInt64(4)==cp.Voices && r.GetInt64(5)==cp.Shares;
+        if (!r.Read() || r.GetInt64(0)!=cp.Total || r.GetInt64(1)!=cp.Mine || r.GetInt64(2)!=cp.Other ||
+            r.GetInt64(3)!=cp.Unknown || r.GetInt64(4)!=cp.Voices || r.GetInt64(5)!=cp.Shares) return false;
+        if (cp.Protocol < 5) return true;
+        if (r.GetInt64(6)!=cp.PhotoMessages || r.GetInt64(7)!=cp.Links || r.GetInt64(8)!=cp.Reels) return false;
+        r.Close();
+        if (cp.Ambiguous) return true; // Unkeyed imports lack durable per-album IDs.
+        using var extras = Cmd("SELECT coalesce(sum(items-1),0) FROM albums WHERE session=$p0",cp.Id);
+        return cp.Photos == cp.PhotoMessages + (long)extras.ExecuteScalar()!;
     }
     long Known(string id, string[] keys)
     {

@@ -25,6 +25,7 @@ public sealed partial class Shell
             if (x) k.SetValue("FirstChatDesktop", "\"" + Environment.ProcessPath + "\""); else k.DeleteValue("FirstChatDesktop", false); opt.Startup = x;
         }));
         Section("Processing · next task", "পরবর্তী কাজ", Choice(["Eco", "Balanced", "Performance"], opt.Speed, i => opt.Speed = i),
+        Toggle(L("Check stable pages sooner (experimental, Balanced / Performance)", "স্থিতিশীল পেজ দ্রুত পরীক্ষা করুন (পরীক্ষামূলক, Balanced / Performance)"), opt.EarlyPoll, x => opt.EarlyPoll = x),
         Toggle(L("Pause browser tasks on battery", "ব্যাটারিতে বিরতি দিন"), opt.Battery, x => opt.Battery = x),
         Toggle(L("Prevent sleep while processing", "কাজের সময় স্লিপ বন্ধ রাখুন"), opt.Awake, x => opt.Awake = x),
         Note(L("Checkpoints are written after each accepted batch. An interrupted task needs your confirmation to resume.", "প্রতি ব্যাচে অগ্রগতি সংরক্ষিত হয়। পুনরায় চালাতে Resume চাপুন।")),
@@ -97,7 +98,7 @@ public sealed partial class Shell
     }
     void About()
     {
-        Section("FirstChat Desktop", "ফার্স্টচ্যাট ডেস্কটপ", T("v1.0.0-beta.4   ·   Windows x64   ·   MIT", 16, Accent, true),
+        Section("FirstChat Desktop", "ফার্স্টচ্যাট ডেস্কটপ", T("v1.0.0-beta.5   ·   Windows x64   ·   MIT", 16, Accent, true),
         Note("Md. Arafat Islam   /   arafatislam41"), Note(L("Independent application. Not affiliated with Meta. Use only with permission. The earliest available record may not be the first ever sent.", "এটি Meta-এর পণ্য নয়। অনুমোদিত চ্যাট ব্যবহার করুন। প্রাপ্ত প্রথম বার্তাটি প্রকৃত প্রথম বার্তা নাও হতে পারে।")),
         B(L("Open data folder", "ডেটা ফোল্ডার"), () => External(Paths.Root)));
     }

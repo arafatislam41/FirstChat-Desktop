@@ -18,8 +18,8 @@ public sealed partial class Shell
             var a = await Compute(cp, opt.Names);
             if (page != 5 || Chosen()?.Id != cp.Id || body.Children.Count < container + 1) return;
             body.Children.RemoveAt(container);
-            Add(T(Label(cp.Thread) + "    ·    " + StateLabel(cp.State), 16, null, true), Note(a.Coverage)); Cards(cp);
-            Add(Note($"{L("IDs awaiting confirmation", "আইডি যাচাই বাকি")} {cp.PendingCount}   ·   {L("Media corrections", "মিডিয়ার সংশোধন")} {cp.Corrections}   ·   {L("Photo items", "ছবি")} {cp.Photos}   ·   {L("Call events", "কল")} {cp.Calls}"));
+            Add(T(Label(cp.Thread) + "    ·    " + ResultLabel(cp), 16, null, true), Note(a.Coverage)); Cards(cp);
+            Add(Note($"{L("IDs awaiting confirmation", "আইডি যাচাই বাকি")} {cp.Awaiting}   ·   {L("Media corrections", "মিডিয়ার সংশোধন")} {cp.Corrections}   ·   {L("Photo items", "ছবি")} {cp.Photos}   ·   {L("Call events", "কল")} {cp.Calls}"));
             if (cp.Total == 0) { Add(Note("Navigation tasks do not produce counts.")); return; }
             var donut = new Canvas { Width = 148, Height = 148, Margin = new(0, 4, 16, 4) };
             Brush[] colors = [Ink("#10A999"), Ink("#588ADC"), Ink("#DF9942")];

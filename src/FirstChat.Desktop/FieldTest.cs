@@ -7,15 +7,41 @@ internal static class FieldTest{
  void Log(string code)=>File.AppendAllText(output,DateTime.UtcNow.ToString("HH:mm:ss")+" "+code+Environment.NewLine);
  var window=new MessengerWindow(Paths.Root){Width=Math.Min(1400,SystemParameters.WorkArea.Width),CanExit=true,ShowActivated=false,ShowInTaskbar=false};
  try{
- var vm=new Coordinator();vm.Settings.Names=false;var selected=vm.Selected;
+ bool limited=args.Contains("--limited");
+ var vm=limited?null:new Coordinator();
+ if(vm!=null)vm.Settings.Names=false;
+ string? selected=vm?.Selected;
+ if(limited){
+     // Field testing must not prune or migrate the user's history.
+     using var source=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{
+         DataSource=Paths.Db,Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly,Pooling=false}.ToString());
+     source.Open();
+     using var command=source.CreateCommand();
+     command.CommandText="SELECT data FROM settings WHERE k='selected'";
+     if(command.ExecuteScalar() is byte[] data)selected=Vault.Open(data);
+ }
  if(string.IsNullOrEmpty(selected)||Token.Thread(selected)!=selected){Log("No explicit selection");return;}
  string? resumeId=null;
- if(args.Contains("--resume-selected")){
- var matches=vm.History.Where(x=>x.Mode=="Count"&&x.Thread==selected&&(x.State=="CANCELLED" || x.State=="STALLED") &&
+ if(!limited && args.Contains("--resume-selected")){
+ var matches=vm!.History.Where(x=>x.Mode=="Count"&&x.Thread==selected&&(x.State=="CANCELLED" || x.State=="STALLED") &&
  args.Contains("--total="+x.Total)&&Enumerable.Range(-5,11).Any(d=>args.Contains("--saved="+(x.Updated+d)))).ToList();
  if(matches.Count!=1){Log("No matching stopped checkpoint");return;}
  if(!args.Contains("--fresh-control")) resumeId=matches.Single().Id;
  Log("Verified stopped checkpoint and selected conversation");
+ }
+ if(limited){
+     var previous=args.SingleOrDefault(a=>a.StartsWith("--prior="))?[8..];
+     if(previous==null || !File.Exists(previous)){ Log("Missing prior sample");return; }
+     using var prior=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{
+         DataSource=previous,Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly,Pooling=false}.ToString());
+     prior.Open();
+     using var check=prior.CreateCommand();
+     check.CommandText="SELECT data FROM sessions WHERE state='CANCELLED' ORDER BY updated DESC LIMIT 1";
+     if(check.ExecuteScalar() is not byte[] saved ||
+         JsonSerializer.Deserialize<Checkpoint>(Vault.Open(saved))?.Thread!=selected){
+         Log("Selection changed. Test skipped.");return;
+     }
+     Log("Prior sample matched the selected conversation");
  }
  window.Busy=true;window.Show();await window.Start(false);
  var host=window.Host;
@@ -34,21 +60,21 @@ internal static class FieldTest{
  Log($"Confirmed stored selection. Records={batch.Rows.Length} stable={batch.Rows.Count(x=>x.Stable)} self={batch.Rows.Count(x=>x.Mine)} unknown={batch.Rows.Count(x=>x.Role==0)}");
  if(args.Contains("--hide"))window.Hide();
  if(args.Contains("--limited")){
-    if(!args.Contains("--resume-selected") || resumeId==null) {Log("Missing checkpoint reference");return;}
     string local=Path.Combine(AppContext.BaseDirectory,"isolated-count.db");
     using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(150));
     async Task<Checkpoint> Count(Checkpoint start,long cap){
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
         using var db=new Store(local);
-        var ctrl=new ScanControl{Interval=600,Settle=(ms,ct)=>host.Settle(selected,ms,ct)};
+        var ctrl=new ScanControl{Interval=600};
+        ctrl.Settle=(ms,ct)=>host.Settle(selected,ms,ct,ctrl.CanPollEarly);
         int reads=0;
         var cp=await new Counter(host,db,ctrl,p=>{
-            if(++reads%15==0)Log($"phase={p.Session.State} total={p.Session.Total} pending={p.Session.PendingCount}");
+            if(++reads%15==0)Log($"phase={p.Session.State} total={p.Session.Total} pending={p.Session.Awaiting}");
             if(p.Session.Total>=cap)stop.Cancel();
         }).Run(start,false,stop.Token);
         if(db.Messages(cp.Id).Length!=0 || !db.MatchesTotals(cp) || !cp.Balanced)
            throw new InvalidDataException("Check failed");
-        Log($"Saved state={cp.State} total={cp.Total} unknown={cp.Unknown} voice={cp.Voices} shares={cp.Shares} pending={cp.PendingCount} totalsVerified=True log=off");
+        Log($"Saved state={cp.State} total={cp.Total} unknown={cp.Unknown} voice={cp.Voices} shares={cp.Shares} pending={cp.Awaiting} totalsVerified=True log=off");
         return cp;
     }
     var first=await Count(Checkpoint.New(selected),160);
@@ -62,6 +88,7 @@ internal static class FieldTest{
     Log($"Resume delta={second.Total-first.Total} verified={second.Total>first.Total && second.Id==first.Id}");
     return;
  }
+ if(vm==null)return;
  if(args.Contains("--find")){
  var timer=Stopwatch.StartNew();
  var find=vm.Run(new(selected,"custom",Words:"আসসালামু আলাইকুম"),host,null,"");

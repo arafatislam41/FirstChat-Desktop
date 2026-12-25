@@ -1,3 +1,11 @@
+# 1.0.0-beta.5 · [Windows prerelease](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.5)
+
+- Retain unresolved render evidence across process interruption and withhold completion until the ordered records are verified.
+- Correct late album item counts and recheck conflicting senders. Preserve the existing scan when an incremental update cannot be verified.
+- Offer earlier polling after three stable observations, opt-in for Balanced and Performance.
+- Add selected-chat progress, a minute chart, media bars, recovery actions and clearer report labels.
+- Exercise delayed WebView2 rows, generated scenarios, keyboard-accessible dashboard actions and a Beta 4 upgrade.
+
 # 1.0.0-beta.4 · Windows x64
 
 - Retain transient interior message evidence in the protected checkpoint and prevent false completion after cancellation, restart or disappearance. Check totals against stored rows.

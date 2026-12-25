@@ -1,5 +1,32 @@
 # Windows beta test record
 
+## Beta 5 · Windows x64
+
+### Incomplete rows and recovery
+
+On the original Beta 4 implementation, the new WebView2 regression returned COMPLETED with 99 out of 100 when a row was present but lacked a layout box for 2 seconds. The new reader records pending slots within the same traversal as visible rows. The counter rechecks the neighbours and saved boundary. Hidden slots are never counted. The regression rejects any incorrect ID set, duplicate write, sender split, total or completion status.
+
+The generated suite exercised 15,000 deterministic scenarios. 6,000 runs reached an expected safe stop, including 4,000 that recovered after reloading the saved checkpoint. The other 2,000 stopped on an unexpected route or sender conflict. The 13,000 completed results include the recovered scans. The oracle checks every expected ID, role, eligible type promotions, sender totals, voices, shared records, event counts and default text storage. These runs use simulated waits.
+
+The storage benchmark processed 1,100,000 synthetic rows with 11,000 extra repeated inserts. Observed counts matched every expected position and sender role. This measures SQLite and analytics, independently of Messenger loading time. The separate Windows acceptance suite exercises a live WPF dispatcher, dashboard buttons, English and Bengali layouts, isolated WebView2 fixtures, export formats and local history.
+
+### Reproduction
+
+From a clean checkout, run the locked restore, browser bundle and Release build commands in the Windows workflow. The following tests use synthetic data.
+
+```powershell
+dotnet test FirstChat.Desktop.sln -c Release --no-build
+dotnet run --project tests/FirstChat.PerformanceTests -c Release --no-build -- --crash-test
+dotnet run --project tests/FirstChat.PerformanceTests -c Release --no-build -- 15000 --scenarios
+dotnet run --project tests/FirstChat.PerformanceTests -c Release --no-build -- 1100000
+dotnet run --project tests/FirstChat.Replay -c Release -- --regression
+dotnet run --project tests/FirstChat.Replay -c Release -- --pairs
+```
+
+The paired test alternates the order of normal and early checks for 1,000 and 10,000 messages. It uses real WebView2 reads of 40 recycled elements, 10 rows per move, controlled ends of history, and the actual counter and store. Timing starts after fixture setup and ends before the test oracle runs. Each option uses the same safety checks. The long runs use a development build, with separate profiles and overlapping background tests on one PC. They are not clean-room benchmarks of the final package.
+
+A separate, bounded live smoke test used the previously selected conversation. It stopped, reopened an isolated checkpoint, rechecked its location and added further records from the older part of the transcript. The log of message contents stayed disabled. Private conversation details are excluded. No independent full-thread reference was available.
+
 ## Beta 4 · Regression tests
 
 The local .NET suite passed 106 cases. In eight synthetic interior positions Beta 3 reported 9 of 10 messages as complete when a late ID appeared only once. Beta 4 saved nine, left one pending and refused completion in all eight. After reopening and observing the complete sequence, it returned ten. Quoted photos and reels stayed replies in the WebView2 fixture. Seven actual messages produced three shared messages, two replies and two voice notes. A call remained separate.

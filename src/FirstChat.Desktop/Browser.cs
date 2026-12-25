@@ -15,12 +15,18 @@ public sealed class Browser : IConversationAdapter, IPositionHint, IDisposable
     public bool LogText;
     readonly string reader = "__fcRead" + Guid.NewGuid().ToString("N");
     string? installed;
-    public async Task Settle(string thread, int budget, CancellationToken ct)
+    public async Task Settle(string thread, int budget, CancellationToken ct, bool early = false)
     {
-        for (int t = 0; t < budget; t += 100)
+        // Checking sooner never changes the DOM quiet period or the number of
+        // independent reads. Counters revert to normal timing after uncertainty.
+        var elapsed = Stopwatch.StartNew();
+        int pause = early ? 140 : 200;
+        while (elapsed.ElapsedMilliseconds < budget)
         {
-            await Task.Delay(100, ct);
-            if (t >= 100 && await Eval<bool>(thread, new { thread, action = "settled" }, ct)) return;
+            int left = budget - (int)elapsed.ElapsedMilliseconds;
+            await Task.Delay(Math.Clamp(left, 0, pause), ct);
+            if (await Eval<bool>(thread, new { thread, action = "settled" }, ct)) return;
+            pause = early ? 60 : 100;
         }
     }
     public bool Ready => !failed && View.CoreWebView2 != null;

@@ -11,7 +11,9 @@ if (args is ["--crash-test"])
     var scratch = Directory.CreateTempSubdirectory("fc-interrupt-");
     try
     {
-        var file = Path.Combine(scratch.FullName,"test.db");
+        foreach (var name in new[]{"insertion.db","unrendered.db"})
+        {
+        var file = Path.Combine(scratch.FullName,name);
         var command = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute=false, CreateNoWindow=true };
         if (Path.GetFileNameWithoutExtension(command.FileName).Equals("dotnet",StringComparison.OrdinalIgnoreCase))
             command.ArgumentList.Add(typeof(Scenarios).Assembly.Location);
@@ -20,7 +22,8 @@ if (args is ["--crash-test"])
         using var child = Process.Start(command)!;
         if (!child.WaitForExit(30000) || child.ExitCode!=75) throw new Exception("No abrupt exit");
         await Scenarios.CrashProbe(file,false);
-        Console.WriteLine("PASS abrupt exit, WAL reopen, pending ID recovered");
+        Console.WriteLine($"PASS abrupt exit, WAL reopen, pending ID recovered ({name})");
+        }
     }
     finally { scratch.Delete(true); }
     return;

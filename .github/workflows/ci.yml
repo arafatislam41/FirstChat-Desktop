@@ -22,6 +22,9 @@ jobs:
       - run: dotnet build FirstChat.Desktop.sln -c Release --no-restore
       - run: dotnet test FirstChat.Desktop.sln -c Release --no-build
       - run: dotnet run --project tests/FirstChat.PerformanceTests -c Release --no-build -- --crash-test
+      - run: dotnet run --project tests/FirstChat.PerformanceTests -c Release --no-build -- 1500 --scenarios
+      - name: Verify delayed rows on WebView2
+        run: dotnet run --project tests/FirstChat.Replay -c Release --no-restore -- --regression
       - name: Build local packages
         shell: pwsh
         run: |
@@ -36,7 +39,7 @@ jobs:
         shell: pwsh
         run: |
           $prior = Join-Path $env:RUNNER_TEMP 'firstchat-prior.exe'
-          Invoke-WebRequest -Uri 'https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.3/FirstChat-Desktop-Setup-v1.0.0-beta.3-x64.exe' -OutFile $prior
+          Invoke-WebRequest -Uri 'https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.4/FirstChat-Desktop-Setup-v1.0.0-beta.4-x64.exe' -OutFile $prior
           try { ./scripts/accept.ps1 -PreviousSetup $prior }
           finally {
             if (Test-Path artifacts/qa-location.txt) {

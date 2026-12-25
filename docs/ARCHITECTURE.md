@@ -1,5 +1,17 @@
 # Architecture
 
+## Beta 5 · Stable observations
+
+The DOM reader collects candidate gaps and readable rows during one synchronous observation. It filters quoted content, decorative controls and hidden duplicates of visible IDs. A marker with no ID between two known neighbours can be resolved only by a unique insertion. Newly mounted media participates in resize tracking. The app treats stability as a scheduling hint. It does not certify history by time or scroll position.
+
+A RenderGap becomes a tuple of hashed keys before being saved in the protected checkpoint. The scan freezes its edge, waits for two consistent observations in order and checks storage before dropping the obligation. An unresolved entry survives cancellation. The scan cannot complete with pending evidence. A blocked incremental update leaves the previously completed snapshot unchanged.
+
+Protocol 5 adds per-category counters and a sparse albums table keyed by session and message. Repeated photos in one album contribute one message. Delayed increases to an album's observed size are applied transactionally. Older checkpoints keep their old protocol. Backup restoration accepts older databases without the extra table.
+
+ScanControl resets the early-poll eligibility after waits and interruptions. The default first poll remains 200 ms. With the experimental option, three clean overlapping observations allow the next check after 140 ms and retries after 60 ms within the existing budget. No verification read is skipped. A single browser dispatcher and the existing SQLite writer continue to own navigation and durable commits.
+
+Dashboard state is scoped to the selected chat or active job. A rolling ten-minute queue of committed increments drives the chart, with the last sixty seconds measured against a monotonic clock. Pending checks and unknown senders have different units. History renders at most ten entries per page.
+
 ## Beta 4 reliability changes
 
 The scanner serializes observation, verification, SQLite commit and movement. A background queue that discards old frames could mask a gap. Full-frame verification remains authoritative. A document-local MutationObserver keeps at most 256 adjacent removal hints. It retains no body text. A hint is checked against the saved order and never counted directly. This can detect some short-lived rows between polls in supported DOM layouts. It cannot see records that were never rendered.

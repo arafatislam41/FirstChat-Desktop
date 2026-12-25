@@ -21,12 +21,12 @@ public sealed partial class Shell : Window
     record BlockData(TextBlock Old, TextBlock Time, TextBlock Rate, TextBlock Last);
     string L(string en, string bn) => opt.Bangla ? bn : en;
     static SolidColorBrush Ink(string color) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)); b.Freeze(); return b; }
-    Brush Bg => Ink(dark ? "#0D1824" : "#F2F6FA");
-    Brush Card => Ink(dark ? "#172638" : "#FFFFFF");
-    Brush Line => Ink(dark ? "#293E53" : "#DFE7EF");
-    Brush Text => Ink(dark ? "#F2F7FF" : "#122A41");
-    Brush Muted => Ink(dark ? "#B0C4D8" : "#506782");
-    Brush Accent => Ink(dark ? "#43DAC9" : "#006F70");
+    Brush Bg => SystemParameters.HighContrast ? SystemColors.WindowBrush : Ink(dark ? "#0D1824" : "#F2F6FA");
+    Brush Card => SystemParameters.HighContrast ? SystemColors.WindowBrush : Ink(dark ? "#172638" : "#FFFFFF");
+    Brush Line => SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Ink(dark ? "#293E53" : "#DFE7EF");
+    Brush Text => SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Ink(dark ? "#F2F7FF" : "#122A41");
+    Brush Muted => SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Ink(dark ? "#B0C4D8" : "#506782");
+    Brush Accent => SystemParameters.HighContrast ? SystemColors.HotTrackBrush : Ink(dark ? "#43DAC9" : "#006F70");
     TextBlock T(string value, double size = 14, Brush? color = null, bool bold = false) => new()
     {
         Text = value,
@@ -43,6 +43,12 @@ public sealed partial class Shell : Window
     Button B(string text, Action onClick, bool primary = false)
     {
         var b = new Button { Content = text, HorizontalContentAlignment = HorizontalAlignment.Center, Foreground = primary ? Brushes.White : Text, Padding = new(15, 8, 15, 8), Margin = new(0, 4, 8, 4), Background = primary ? Ink("#007A77") : Card, BorderBrush = primary ? Ink("#007A77") : Line };
+        if (SystemParameters.HighContrast)
+        {
+            b.Foreground=primary ? SystemColors.HighlightTextBrush : SystemColors.ControlTextBrush;
+            b.Background=primary ? SystemColors.HighlightBrush : SystemColors.ControlBrush;
+            b.BorderBrush=SystemColors.ActiveBorderBrush;
+        }
         b.Click += (_, _) => onClick(); return b;
     }
     TextBlock Note(string word) { var t = T(word, 13, Muted); t.Margin = new(0, 6, 0, 10); return t; }
@@ -79,7 +85,7 @@ public sealed partial class Shell : Window
         page = index; dark = SystemParameters.HighContrast ? SystemColors.WindowColor.R < 120 : opt.Theme == 2 || opt.Theme == 0 && Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is int v && v == 0;
         Background = layout.Background = Bg; layout.Children.Clear(); layout.ColumnDefinitions.Clear(); layout.ColumnDefinitions.Add(new() { Width = new GridLength(224) }); layout.ColumnDefinitions.Add(new());
         var nav = new StackPanel { Margin = new(13, 20, 13, 18) };
-        var brand = Row(new Image { Source = new BitmapImage(new Uri("pack://application:,,,/Brand.png")), Width = 40, Height = 40, Margin = new(4, 1, 10, 0) }, Stack(T("FirstChat", 20, Brushes.White, true), T("DESKTOP   /   BETA 4", 10, Ink("#87D9D2"), true)));
+        var brand = Row(new Image { Source = new BitmapImage(new Uri("pack://application:,,,/Brand.png")), Width = 40, Height = 40, Margin = new(4, 1, 10, 0) }, Stack(T("FirstChat", 20, Brushes.White, true), T("DESKTOP   /   BETA 5", 10, Ink("#87D9D2"), true)));
         brand.Margin = new(3, 0, 0, 16); nav.Children.Add(brand);
         for (int i = 0; i < titles.Length; i++)
         {
@@ -102,9 +108,11 @@ public sealed partial class Shell : Window
         var lang = B(L("বাংলা", "English"), () => { opt.Bangla = !opt.Bangla; vm.Persist(); Go(page); }); DockPanel.SetDock(lang, Dock.Right); heading.Children.Add(lang);
         heading.Children.Add(Stack(T("FIRSTCHAT   /   " + L("LOCAL WORKSPACE", "স্থানীয় ওয়ার্কস্পেস"), 10, Accent, true), T(titles[page], 28, null, true))); Add(heading);
         status = T("", 13, Accent, true); address = T("", 13, Muted); message = T("", 13, Text, true); resource = T("", 12, Muted);
-        Add(Box(Stack(Row(status, address), message), null, 13));
+        dashboardUpdate = null;
+        if (page != 0) Add(Box(Stack(Row(status, address), message), null, 13));
         switch (page) { case 0: Home(); break; case 1: Web(); break; case 2: Counting(); break; case 3: Finder(false); break; case 4: Finder(true); break; case 5: Insights(); break; case 6: History(); break; case 7: Tasks(); break; case 8: Reports(); break; case 9: Settings(); break; case 10: Privacy(); break; case 11: About(); break; }
-        Add(resource); Update();
+        if (resource.Parent==null) Add(resource);
+        Update();
     }
     void Cards(Checkpoint? s, bool live = false)
     {
@@ -118,26 +126,22 @@ public sealed partial class Shell : Window
         if (s == null || cells.Length < 4) return;
         long[] vals = [s.Total, s.Mine, s.Other, s.Unknown]; for (int i = 0; i < 4; i++) cells[i].Text = vals[i].ToString("N0");
     }
-    void Home()
-    {
-        var hero = Stack(T(L("Your conversations, in numbers", "কথোপকথনের হিসাব"), 24, Brushes.White, true),
-        T(L("Choose a chat to count its accessible history. Processing stays on this PC.", "চ্যাট বেছে নিয়ে গণনা শুরু করুন। বিশ্লেষণ এই পিসিতেই হয়।"), 14, Ink("#CCF3EE")));
-        var actions = Row(B(L("Open Messenger", "মেসেঞ্জার খুলুন"), () => OpenBrowser(), true), B(L("Start counting", "গণনা শুরু"), () => Begin("Count")), B(L("Find first message", "প্রথম বার্তা"), () => Go(3)));
-        actions.Margin = new(0, 14, 0, 0); hero.Children.Add(actions); Add(Box(hero, Ink("#10465A"), 23));
-        Add(T(L("Latest activity", "সাম্প্রতিক কাজ"), 18, null, true), Note(L("Counts reflect the last available snapshot.", "সর্বশেষ সংরক্ষিত গণনা দেখানো হচ্ছে।")));
-        Cards(vm.Last ?? vm.History.FirstOrDefault(), true);
-        Add(Row(B(L("Analyze conversation", "বিশ্লেষণ"), () => Go(5)), B(L("Resume previous task", "আবার চালান"), ResumeLast), B(L("Task manager", "কাজের তালিকা"), () => Go(7))));
-        var last = vm.History.FirstOrDefault(x => x.State == "COMPLETED");
-        Add(Note(L("Last completed scan  ·  ", "সর্বশেষ সম্পন্ন  ·  ") + (last == null ? "—" : When(last))));
-        History(3);
-    }
     string When(Checkpoint s) => DateTimeOffset.FromUnixTimeSeconds(s.Updated).ToLocalTime().ToString("g");
     string Label(string route) => string.IsNullOrWhiteSpace(route) ? L("No chat selected", "চ্যাট বাছা হয়নি") : L("Chat ", "চ্যাট ") + Token.Hash(route)[..8];
     void History(int max = 200)
     {
         if (max > 3) Add(Row(B(L("Refresh", "রিফ্রেশ"), () => { vm.Refresh(); Go(6); }), B(L("Compare results", "তুলনা"), () => Go(8))));
         if (vm.History.Count == 0) { Section("No saved scans", "সংরক্ষিত গণনা নেই", Note(L("Select a conversation or analyze a local export to begin.", "প্রথমে চ্যাট বাছুন অথবা স্থানীয় এক্সপোর্ট বিশ্লেষণ করুন।"))); return; }
-        foreach (var s in vm.History.Take(max))
+        int limit = Math.Min(max, 10);
+        if (max > 3 && vm.History.Count > limit)
+        {
+            historyPage = Math.Clamp(historyPage,0,(vm.History.Count-1)/limit);
+            Add(Row(B(L("Previous","আগের"),()=>{ historyPage--; Go(6); }),
+                T($"   {historyPage+1} / {(vm.History.Count+limit-1)/limit}    "),
+                B(L("Next","পরের"),()=>{ historyPage++; Go(6); })));
+        }
+        else if (max > 3) historyPage=0;
+        foreach (var s in vm.History.Skip(max > 3 ? historyPage * limit : 0).Take(limit))
         {
             var buttons = Row(B(L("Details", "বিস্তারিত"), () => { vm.Viewing = s.Id; Go(5); }));
             if (s.Mode != "Import")
@@ -159,9 +163,9 @@ public sealed partial class Shell : Window
             if (max > 3) buttons.Children.Add(B(L("Remove", "সরান"), () => { if (vm.Running || !Confirm("Remove this local result and checkpoint?")) return; using var db = vm.Open(); db.Forget(s.Id); vm.Refresh(); vm.Viewing = null; vm.Last = null; Go(6); }));
             string checkpoint = s.Previous.Length == 0 ? "" :
                 L("  ·  Oldest dated message ", "  ·  সবচেয়ে পুরোনো তারিখযুক্ত বার্তা ") + Date(s.Oldest);
-            if (s.Protocol < 4)  checkpoint += L("  ·  Legacy checks", "  ·  আগের যাচাই পদ্ধতি");
-            if (s.PendingCount > 0) checkpoint += $"  ·  {L("Pending","যাচাই বাকি")} {s.PendingCount}";
-            Add(Box(Stack(T($"{Label(s.Thread)}     /    {s.Mode}    ·    {s.Total:N0}", 15, null, true), T($"{When(s)}     {StateLabel(s.State)}{checkpoint}", 12, Muted), buttons), null, 13));
+            if (s.Protocol < 5)  checkpoint += L("  ·  Legacy checks", "  ·  আগের যাচাই পদ্ধতি");
+            if (s.Awaiting > 0) checkpoint += $"  ·  {L("Pending","যাচাই বাকি")} {s.Awaiting}";
+            Add(Box(Stack(T($"{Label(s.Thread)}     /    {s.Mode}    ·    {s.Total:N0}", 15, null, true), T($"{When(s)}     {ResultLabel(s)}{checkpoint}", 12, Muted), buttons), null, 13));
         }
     }
     bool Confirm(string s) => MessageBox.Show(this, s, Title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
@@ -189,6 +193,8 @@ public sealed partial class Shell : Window
         if(parts.Length==1) return StateLabel(text);
         var detail=parts[1] switch
         {
+            "Waiting for missing message rows" => L(parts[1],"অসম্পূর্ণ বার্তা লোড হওয়ার অপেক্ষা চলছে"),
+            "Message still loading. Resume this scan." => L(parts[1],"একটি বার্তা লোড হয়নি। একই কাজ আবার চালান।"),
             "Reading older history" => L(parts[1],"পুরোনো বার্তা খোঁজা হচ্ছে"),
             "Saving overlapping batch" or "Saved overlapping batch" => L(parts[1],"আগের বার্তা মিলিয়ে সেভ হয়েছে"),
             "Seeking saved boundary without adding records" => L(parts[1],"আগের অবস্থান না মেলা পর্যন্ত সংখ্যা স্থির থাকবে"),
@@ -207,19 +213,20 @@ public sealed partial class Shell : Window
         if (message == null) return;
         status!.Text = StateLabel(vm.BrowserStatus) + "    "; address!.Text = Label(vm.Selected ?? "");
         message.Text = vm.Message switch { "Ready" => L("Ready", "প্রস্তুত"), "PAUSED" => L("Paused", "বিরতি"), "RUNNING" => L("Running", "চলছে"), _ => StatusText(vm.Message) }; resource!.Text = metrics;
-        if (page == 0 || page == 7) Fill(figures, vm.Last ?? vm.History.FirstOrDefault());
+        if (page == 0) dashboardUpdate?.Invoke();
+        if (page == 7) Fill(figures, vm.Last);
         if (taskInfo != null && vm.Last is { } s)
         {
             if (quality != null)
             {
-                quality.Foreground = s.PendingCount > 0 || s.State is "STALLED" or "PARTIALLY_COMPLETED" ?
+                quality.Foreground = s.Awaiting > 0 || s.State is "STALLED" or "PARTIALLY_COMPLETED" ?
                     Ink(dark ? "#F9C979" : "#954612") : Text;
                 quality.Text =
-                    $"{L("Saved messages", "সংরক্ষিত বার্তা")} {s.Total:N0}    •    {L("Pending IDs", "আইডি যাচাই বাকি")} {s.PendingCount}    •    {L("Unknown sender", "অজানা প্রেরক")} {s.Unknown}    •    {StateLabel(s.State)}\n" +
+                    $"{L("Saved messages", "সংরক্ষিত বার্তা")} {s.Total:N0}    •    {L("Pending IDs", "আইডি যাচাই বাকি")} {s.Awaiting}    •    {L("Unknown sender", "অজানা প্রেরক")} {s.Unknown}    •    {ResultLabel(s)}\n" +
                     $"{L("Voice notes", "ভয়েস নোট")} {s.Voices}    •    {L("Calls", "কল")} {s.Calls}    •    {L("Shared messages", "শেয়ার করা বার্তা")} {s.Shares}    •    {L("Photo items", "ছবির সংখ্যা")} {s.Photos}\n" +
                     $"{L("Late IDs recovered", "ফিরে পাওয়া")} {s.Recovered}    •    {L("Type corrections", "ধরন সংশোধন")} {s.Corrections}    •    {L("Gap checks", "ফাঁক যাচাই")} {s.Gaps}    •    {L("Restarts", "পুনরায় খোঁজা")} {s.Restarts}\n" +
                     $"{L("Saved batches", "সংরক্ষিত ব্যাচ")} {s.Batches}    •    {L("Repeated IDs", "পুনরাবৃত্তি")} {s.SeenAgain+s.Duplicates}    •    {L("Text log entries","লেখার লগ")} {s.Logged}" +
-                    (s.PendingCount>0 ? L("\nA message disappeared. Keep this scan and resume in the original conversation.","\nএকটি বার্তা এখন দেখা যাচ্ছে না। এই ফল রাখুন, একই চ্যাটে আবার চালান।") : "");
+                    (s.Awaiting>0 ? L("\nA message disappeared. Keep this scan and resume in the original conversation.","\nএকটি বার্তা এখন দেখা যাচ্ছে না। এই ফল রাখুন, একই চ্যাটে আবার চালান।") : "");
             }
             taskInfo.Old.Text = Date(s.Oldest); taskInfo.Time.Text = TimeSpan.FromSeconds(s.Seconds).ToString("c");
             taskInfo.Rate.Text = vm.Running ? $"+{vm.LastMinute:N0}" : "—";

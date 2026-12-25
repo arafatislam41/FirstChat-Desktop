@@ -16,13 +16,13 @@ public static class Acceptance
                 File.Copy(previous, upgraded);
                 using var old = new Store(upgraded);
                 var saved = old.Recent().Single(s=>s.Thread=="synthetic" && s.Total==1248);
-                if (saved.Protocol!=0 || saved.Mine!=416 || !old.MatchesTotals(saved)) throw new Exception("Beta 3 history");
+                if (saved.Protocol!=4 || saved.Mine!=416 || !old.MatchesTotals(saved)) throw new Exception("Beta 4 history");
                 var backup = Path.Combine(Paths.Root,"history.fchistory");
                 int entries = old.BackupHistory(backup);
                 using var restored = new Store(Path.Combine(Paths.Root,"restored.db"));
                 if (entries<1 || restored.RestoreHistory(backup)!=entries || restored.Read(saved.Id)?.Total!=1248 ||
                     restored.RestoreHistory(backup)!=0) throw new Exception("Restore mismatch");
-                Log("PASS Beta 3 history, protected checkpoints and idempotent restore");
+                Log("PASS Beta 4 history, protected checkpoints and idempotent restore");
             }
             using (var store = new Store(Paths.Db))
             {
@@ -48,7 +48,12 @@ public static class Acceptance
                 throw new Exception("position hint");
             await host.MoveAsync(Browser.Fixture, "latest", default);
             Log("PASS bounded scroll hint");
-            var res = await vm.Run(new(Browser.Fixture, "Count"), host, null, "");
+            vm.Selected = Browser.Fixture;
+            vm.BrowserStatus = "Conversation";
+            var counting = vm.Run(new(Browser.Fixture, "Count"), host, null, "");
+            await shell.VerifyRunning(dir);
+            var res = await counting;
+            Log("PASS dashboard pause, acknowledgment, resume and narrow window");
             Log($"Browser {res?.Total} {res?.State} {res?.Mine}");
             if (res?.Total != 100 || res.Mine != 50 || res.State != "COMPLETED") throw new Exception("count");
             await host.View.ExecuteScriptAsync("""
@@ -119,8 +124,37 @@ public static class Acceptance
             if (transient.Transient?.Any(x=>x.SequenceEqual(new[]{"m2","brief","m3"}))!=true)
                 throw new Exception("lost mutation");
             Log("PASS row inserted and removed between reads");
+            await host.View.ExecuteScriptAsync("""
+                (() => {
+                    const copy = log.lastElementChild.cloneNode(true);
+                    copy.style.display = 'none';
+                    log.append(copy);
+                    const quoted = log.querySelector('blockquote');
+                    quoted.innerHTML += '<span data-message-id="quoted" hidden></span>';
+                })()
+                """);
+            if ((await host.ObserveAsync(Browser.Fixture,default)).Busy) throw new Exception("Hidden clone or quote");
+            await host.View.ExecuteScriptAsync("log.lastElementChild.dataset.messageId='pending'");
+            var hidden = await host.ObserveAsync(Browser.Fixture,default);
+            if (!hidden.Busy || hidden.Gaps is not [{Id:"pending",Left:"m7"}] || hidden.Rows.Length!=8)
+                throw new Exception("Unrendered row");
+            await host.View.ExecuteScriptAsync("log.lastElementChild.remove()");
+            Log("PASS hidden clone, quoted ID and unresolved slot");
+            await host.View.ExecuteScriptAsync("""
+                (() => {
+                    const placeholder=document.createElement('div');
+                    placeholder.setAttribute('role','progressbar');
+                    placeholder.style.height='20px';
+                    log.insertBefore(placeholder,log.querySelector('[data-message-id=m4]'));
+                })()
+                """);
+            var waiting=await host.ObserveAsync(Browser.Fixture,default);
+            if(!waiting.Busy || waiting.Gaps is not [{Left:"m3",Id:null,Right:"m4"}])
+                throw new Exception("Missing loading marker");
+            await host.View.ExecuteScriptAsync("log.querySelector('[role=progressbar]').remove()");
+            Log("PASS anonymous loading marker with both neighbours");
             var mixed = await vm.Run(new(Browser.Fixture,"Live"),host,null,"");
-            if (mixed is not {Total:7, Calls:1, Shares:3, Photos:2, Voices:2}) throw new Exception("mixed media");
+            if (mixed is not {Total:7, Calls:1, Shares:3, Photos:2, PhotoMessages:1, Links:1, Reels:1, Voices:2}) throw new Exception("mixed media");
             using (var db = vm.Open())
                 if (Analytics.Compute(db,mixed,false).Types.GetValueOrDefault("reply")!=2) throw new Exception("quote attribution");
             Log("PASS two-photo album, reel, preview, quoted shares, call and players");
@@ -158,6 +192,36 @@ public static class Acceptance
 public sealed partial class Shell
 {
     internal void FinishTest() { exiting = true; Close(); }
+    internal async Task VerifyRunning(string dir)
+    {
+        Go(0);
+        for(int i=0;i<80 && vm.Last?.Total!=100;i++) await Task.Delay(100);
+        if (vm.Last?.Total!=100 || !vm.Running) throw new Exception("No running dashboard");
+        Update();
+        var button = (Button)LogicalTreeHelper.FindLogicalNode(layout,"DashboardAction");
+        var peer = new System.Windows.Automation.Peers.ButtonAutomationPeer(button);
+        if (string.IsNullOrWhiteSpace(peer.GetName()) || !button.Focusable || !button.IsTabStop)
+            throw new Exception("Inaccessible primary action");
+        var clock = Stopwatch.StartNew();
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!vm.Paused || button.Content.ToString()!=L("Resume","চালান") || clock.ElapsedMilliseconds>250)
+            throw new Exception("Pause control");
+        for(int i=0;i<50 && !vm.PauseAcknowledged;i++) await Task.Delay(100);
+        if (!vm.PauseAcknowledged || vm.Last?.Total!=100) throw new Exception("Pause not acknowledged");
+        double priorWidth=Width;
+        Width=800;Update();UpdateLayout();
+        if (button.ActualWidth<50 || button.TranslatePoint(new Point(),layout).X+button.ActualWidth>layout.ActualWidth)
+            throw new Exception("Clipped action");
+        Width=priorWidth;
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(vm.Paused) throw new Exception("Failed to resume");
+        UpdateLayout();
+        var image = new RenderTargetBitmap((int)layout.ActualWidth,(int)layout.ActualHeight,96,96,PixelFormats.Pbgra32);
+        image.Render(layout);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(image));
+        using var file=File.Create(Path.Combine(dir,"dashboard-running.png")); png.Save(file);
+    }
     internal async Task CaptureProgress(string dir)
     {
         Go(7);
@@ -182,6 +246,21 @@ public sealed partial class Shell
             opt.Theme = i == 5 ? 2 : 1; Go(i); await Task.Delay(i == 5 ? 650 : 65);
             if (i == 0 || i == 5) Capture(i == 0 ? "dashboard" : "analytics");
         }
+        if (vm.DashboardSession()!=null) throw new Exception("Unselected chat used previous totals");
+        vm.Selected=Browser.Fixture;
+        var synthetic=vm.History.First() with {Mode="Count",Thread=Browser.Fixture,Previous=["fixture"],
+            Latest=["fixture"],Seconds=214,State="STALLED",Rendering=[new(null,"demo",null)]};
+        vm.Last=synthetic;
+        opt.Theme=1;
+        Go(0); await Task.Delay(150); Capture("dashboard-review");
+        if (vm.DashboardSession()?.Awaiting!=1) throw new Exception("Missing dashboard warning");
+        vm.Selected="https://fixture.invalid/t/other";
+        if(vm.DashboardSession()!=null) throw new Exception("Wrong selected thread");
+        vm.Selected=Browser.Fixture;
+        vm.Last=synthetic with {State="COMPLETED",Rendering=null};
+        opt.Bangla=true;opt.Theme=2;
+        Go(0);await Task.Delay(150); Capture("dashboard-bn");
+        vm.Last=null; vm.Selected=null;
         opt.Bangla = true; Go(2); await Task.Delay(120); Capture("bengali");
         var job = new Job(Browser.Fixture, "Count");
         if (!vm.Enqueue(job) || vm.Enqueue(job) || !tray.Visible) throw new Exception("queue");

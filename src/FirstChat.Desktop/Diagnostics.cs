@@ -40,6 +40,23 @@ public static class Diagnostics
             var proc = Process.GetCurrentProcess();
             long peak = 0; int browserPid = (int)host.View.CoreWebView2.BrowserProcessId;
             using var edge = Process.GetProcessById(browserPid);
+            (long Memory, long Cpu, int Count) BrowserUsage()
+            {
+                long bytes = 0, cpu = 0;
+                int count = 0;
+                foreach (var info in host.View.CoreWebView2.Environment.GetProcessInfos())
+                {
+                    try
+                    {
+                        using var child = Process.GetProcessById(info.ProcessId);
+                        bytes += child.WorkingSet64;
+                        cpu += (long)child.TotalProcessorTime.TotalMilliseconds;
+                        count++;
+                    }
+                    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                }
+                return (bytes,cpu,count);
+            }
             do
             {
                 if (i > 0) await host.View.ExecuteScriptAsync("Array.from(log.querySelectorAll('div')).forEach((n,j)=>n.dataset.messageId='m'+(" + i + "*80+j))");
@@ -49,7 +66,11 @@ public static class Diagnostics
                 if (cp.Total != 100 + i * 80 || cp.Mine * 2 != cp.Total) throw new InvalidDataException("Mismatch");
                 i++;
                 proc.Refresh(); edge.Refresh(); peak = Math.Max(peak, proc.WorkingSet64);
-                if (i % 30 == 1 || !soak) Log($"tick={i} rows={cp.Total} dup={cp.Duplicates} cpu_ms={proc.TotalProcessorTime.TotalMilliseconds:F0} ram={proc.WorkingSet64} browserParentRam={edge.WorkingSet64} db={new FileInfo(Path.Combine(dir, "validation.db")).Length}");
+                if (i % 30 == 1 || !soak)
+                {
+                    var usage = BrowserUsage();
+                    Log($"childrenAndBrowserRam={usage.Memory} browserCpuMs={usage.Cpu} processes={usage.Count} tick={i} rows={cp.Total} dup={cp.Duplicates} cpu_ms={proc.TotalProcessorTime.TotalMilliseconds:F0} ram={proc.WorkingSet64} browserParentRam={edge.WorkingSet64} db={new FileInfo(Path.Combine(dir, "validation.db")).Length}");
+                }
                 if (soak) await Task.Delay(2000);
             } while (soak ? timer.Elapsed.TotalMinutes < minutes : i < 3);
             if (!store.MatchesTotals(cp) || cp.Duplicates != (i - 1) * 20L || store.Messages(cp.Id).Length != 0)

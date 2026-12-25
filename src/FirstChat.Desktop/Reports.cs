@@ -24,7 +24,10 @@ public static class ReportFile
         yield return ("Coverage", "Pending confirmation", s.PendingCount.ToString());
         yield return ("Coverage", "Recovery restarts", s.Restarts.ToString());
         yield return ("Coverage", "Media corrections", s.Corrections.ToString());
-        yield return ("Coverage", "Verification", s.Protocol < 4 ? "Legacy" : "Beta 4");
+        yield return ("Coverage", "Verification", s.Protocol < 4 ? "Legacy" : $"Beta {s.Protocol}");
+        yield return ("Coverage", "Source", s.Mode);
+        yield return ("Coverage", "Newer messages only on last update", s.UpdatedOnly.ToString());
+        yield return ("Coverage", "Earliest observed time (UTC)", s.Oldest is long t ? DateTimeOffset.FromUnixTimeMilliseconds(t).ToString("u") : "Unknown");
         yield return ("Summary", "Shared messages", s.Shares.ToString());
         yield return ("Summary", "Observed photo items", s.Protocol < 4 ? "Unknown" : s.Photos.ToString());
         yield return ("Summary", "Voice notes", s.Voices.ToString());
@@ -49,7 +52,7 @@ public static class ReportFile
  <!doctype html><html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
  <title>FirstChat Desktop</title><style>body{font:14px 'Segoe UI';max-width:890px;margin:32px auto;color:#14314a}h1{color:#076d70}
  section{break-inside:avoid;margin:22px 0}td,th{border-bottom:1px solid #d5e2ec;padding:7px;text-align:left;overflow-wrap:anywhere}table{table-layout:fixed;width:100%;border-collapse:collapse}td:first-child{width:24%;color:#176269}tr{break-inside:avoid}meter{width:55%;height:18px;margin:0 15px}</style>
- <h1>FirstChat Desktop</h1><p>Local conversation summary · v1.0.0-beta.4</p>
+ <h1>FirstChat Desktop</h1><p>Local conversation summary · v1.0.0-beta.5</p>
  """);
         string E(string s) => WebUtility.HtmlEncode(s);
         foreach (var (name, dict) in new[] { ("Participants", a.People), ("Message types", a.Types), ("Monthly activity · UTC", a.Months) })

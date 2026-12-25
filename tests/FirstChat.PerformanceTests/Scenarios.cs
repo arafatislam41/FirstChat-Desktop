@@ -18,11 +18,13 @@ static class Scenarios
         var full=new Frame(Thread, Enumerable.Range(0,10).Select(i=>new Item($"m{i}","You",true,null,"text")).ToArray(),
             true,true,true,false,false);
         var early=full with {Rows=full.Rows.Where((_,i)=>i!=3).ToArray()};
+        bool slot=Path.GetFileName(file)=="unrendered.db";
+        if(slot)early=early with {Busy=true,Gaps=[new("m2","m3","m4")]};
         var state=child?Checkpoint.New(Thread):db.Recent().Single();
-        if (!child && (state.Total!=9 || state.PendingCount!=1)) throw new InvalidDataException("Lost checkpoint");
+        if (!child && (state.Total!=(slot?0:9) || state.Awaiting!=1)) throw new InvalidDataException("Lost checkpoint");
         var cp=await new Counter(new Feed(child?[early,early,early,full]:[full]),db,
             new ScanControl{Delay=(_,_)=>Task.CompletedTask}, p=>{
-                if (child && p.Session.PendingCount==1) Environment.Exit(75);
+                if (child && p.Session.Awaiting==1) Environment.Exit(75);
             }).Run(state,false,default);
         if(cp.Total!=10 || cp.State!="COMPLETED" || !db.MatchesTotals(cp)) throw new InvalidDataException("Recovery failed");
     }
@@ -46,7 +48,7 @@ static class Scenarios
             var duplicate = whole with { Rows=rows.SelectMany(x=>random.Next(2)==0?new[]{x,x}:new[]{x}).ToArray() };
             var arrival = whole with { Rows=[..rows, new Item("new","Other",false,null,"text")] };
             var delayed = whole with { Rows=rows.Select(x=>x.Kind is "voice" or "photo" or "reel" or "link" ? x with { Kind="text" } : x).ToArray() };
-            Frame[] frames = (seed%10) switch
+            Frame[] frames = (seed%15) switch
             {
                 0 => [whole],
                 1 => [early,early,early,whole,early],
@@ -57,28 +59,35 @@ static class Scenarios
                 6 => [delayed,delayed,delayed,whole],
                 7 => [whole,whole,whole,whole with { Route="another" }],
                 8 => [whole,whole,whole,whole with { Rows=[..rows,rows[0] with { Mine=false, Sender="Other" }] }],
-                _ => [early,early,early,whole,early,whole]
+                9 => [early,early,early,whole,early,whole],
+                10 => [early with {Gaps=[new(rows[missing-1].Id,rows[missing].Id,rows[missing+1].Id)]},busy,whole],
+                11 => [early with {Gaps=[new(rows[missing-1].Id,null,rows[missing+1].Id)]},arrival],
+                12 => [early with {Gaps=[new(rows[missing-1].Id,rows[missing].Id,rows[missing+1].Id)]},early],
+                13 => [early with {Gaps=[new(rows[missing-1].Id,rows[missing].Id,rows[missing+1].Id)]},
+                    whole with {Rows=rows.Select((r,i)=>i==missing?r with{Id="replacement"}:r).ToArray()}],
+                _ => [early with { Gaps=[new(rows[missing-1].Id,rows[missing].Id,rows[missing+1].Id)] },whole,duplicate]
             };
             var cp=await new Counter(new Feed(frames),s,fast,_=>{}).Run(Checkpoint.New(Thread),false,default);
-            bool stop = seed%10 is 1 or 2 or 7 or 8;
+            bool stop = seed%15 is 1 or 2 or 7 or 8 or 12 or 13;
             void Require(bool valid) { if(!valid) throw new InvalidDataException($"Seed {seed} {cp.State} total {cp.Total}"); }
             Require(cp.Balanced && s.MatchesTotals(cp) && s.Messages(cp.Id).Length==0 && cp.Total<=truth.Length);
             if (stop)
             {
                 Require(cp.State is "STALLED" or "WAITING_FOR_CONVERSATION");
                 stopped++;
-                if(seed%10 is 1 or 2)
+                if(seed%15 is 1 or 2 or 12 or 13)
                 {
-                    Require(cp.PendingCount==1);
+                    Require(cp.Awaiting==1);
                     cp=await new Counter(new Feed([whole]),s,fast,_=>{}).Run(s.Read(cp.Id)!,false,default);
                     retried++;
                 }
                 else continue;
             }
-            Require(cp.State=="COMPLETED" && cp.PendingCount==0 && cp.Total==truth.Length &&
+            Require(cp.State=="COMPLETED" && cp.Awaiting==0 && cp.Total==truth.Length &&
                 cp.Mine==truth.Count(x=>x.Mine) && cp.Other==truth.Count(x=>!x.Mine) &&
                 cp.Voices==truth.Count(x=>x.Kind=="voice") && cp.Calls==n-truth.Length &&
                 cp.Shares==truth.Count(x=>x.Kind is "reel" or "photo" or "link") &&
+                rows.All(x=>s.Disagreement(cp.Id,x,false)==null) &&
                 s.AllKnown(cp.Id,rows.Select(x=>x.Key).ToArray()) && !s.Has(cp.Id,arrival.Rows[^1].Key) && s.Messages(cp.Id).Length==0);
             completed++;
             if((seed+1)%500==0)Console.WriteLine($"checked={seed+1} completed={completed} safeStops={stopped} resumed={retried}");

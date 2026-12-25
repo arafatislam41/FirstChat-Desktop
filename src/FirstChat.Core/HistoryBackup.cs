@@ -56,6 +56,9 @@ public sealed partial class Store
                 INSERT INTO main.names SELECT * FROM source.names WHERE session IN (SELECT id FROM restoring);
                 INSERT INTO main.journal SELECT * FROM source.journal WHERE session IN (SELECT id FROM restoring);
                 """);
+            using (var albums = Cmd("SELECT 1 FROM source.sqlite_master WHERE type='table' AND name='albums'"))
+                if (albums.ExecuteScalar() != null)
+                    Exec("INSERT INTO main.albums SELECT session,mid,items FROM source.albums WHERE session IN (SELECT id FROM restoring)");
             foreach (var id in ids)
             {
                 var saved = Read(id);

@@ -42,6 +42,175 @@ public class CoreTests : IDisposable
         Assert.Equal(1, cp.Duplicates);
         Assert.True(cp.Balanced);
     }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MissingSlotSurvivesStopAndRequiresOriginalOrder(bool named)
+    {
+        var whole = F(0,10,true,true,true);
+        var gap = whole with { Rows = whole.Rows.Where((_,i)=>i!=4).ToArray(),
+            Gaps = [new("id3",named ? "id4" : null,"id5")], Busy = true };
+        var seed = Checkpoint.New(T);
+        using (var db = new Store(Db))
+        {
+            using var cancel = new CancellationTokenSource();
+            var cp = await new Counter(new Fake(gap),db,Fast(),p=>{
+                if (p.Session.Awaiting==1) cancel.Cancel();
+            }).Run(seed,false,cancel.Token);
+            Assert.Equal("CANCELLED",cp.State);
+            Assert.Equal(0,cp.Total);
+            Assert.Equal(1,db.Read(cp.Id)!.Awaiting);
+            var report = Analytics.Compute(db,cp,false);
+            Assert.Equal(1,report.Summary.Awaiting);
+            Assert.Null(report.Summary.Rendering);
+            Assert.Null(report.Summary.StartTip);
+        }
+        using var reopened = new Store(Db);
+        var wrong = whole with {Rows = [M(4),..Rows(0,4),..Rows(5,5)]};
+        var noMatch = new Fake(wrong);
+        var frozen = await new Counter(noMatch,reopened,Fast(),_=>{}).Run(reopened.Read(seed.Id)!,false,default);
+        Assert.Equal("STALLED",frozen.State);
+        Assert.Equal(0,noMatch.Moves);
+        Assert.Equal(0,frozen.Total);
+        var arrived = whole with {Rows = [..whole.Rows,M(10)]};
+        var done = await new Counter(new Fake(arrived),reopened,Fast(),_=>{}).Run(frozen,false,default);
+        Assert.Equal("COMPLETED",done.State);
+        Assert.Equal(10,done.Total);
+        Assert.Equal(0,done.Awaiting);
+        Assert.False(reopened.Has(done.Id,M(10).Key));
+        Assert.Null(done.StartTip);
+    }
+
+    [Fact]
+    public async Task ResumeCanReachUnrenderedRowBehindTheLastSavedEdge()
+    {
+        var newest = F(4,6,true);
+        var complete = F(0,10,true,true,true);
+        var loading = complete with {Rows = [..Rows(0,3),..Rows(4,6)], Gaps = [new("id2","id3","id4")]};
+        using var db=new Store(Db);
+        var stopped = await new Counter(new Fake(newest,newest,newest,loading),db,Fast(),_=>{})
+            .Run(Checkpoint.New(T),false,default);
+        Assert.Equal(6,stopped.Total);
+        Assert.Equal(1,stopped.Awaiting);
+        var cp = await new Counter(new Fake(newest,newest,newest,newest,complete),db,Fast(),_=>{})
+            .Run(db.Read(stopped.Id)!,false,default);
+        Assert.Equal("COMPLETED",cp.State);
+        Assert.Equal(10,cp.Total);
+        Assert.Equal(0,cp.Awaiting);
+    }
+
+    [Fact]
+    public async Task UpdateWithMissingIdLeavesSavedResultIntact()
+    {
+        var full=F(0,8,true,true,true);
+        using var db=new Store(Db);
+        var done=await new Counter(new Fake(full),db,Fast(),_=>{}).Run(Checkpoint.New(T),false,default);
+        var next=full with {Rows=[..full.Rows,M(9)],Gaps=[new("id7","id8","id9")]};
+        var blocked=await new Counter(new Fake(next),db,Fast(),_=>{}).Run(done,false,default,true);
+        Assert.Equal("STALLED",blocked.State);
+        Assert.Equal(done.Revision,db.Read(done.Id)!.Revision);
+        Assert.Equal("COMPLETED",db.Read(done.Id)!.State);
+        Assert.Equal(8,db.Read(done.Id)!.Total);
+    }
+    [Fact]
+    public async Task GrowingAlbumCountsItemsOnceAcrossResumeAndBackup()
+    {
+        var early=F(0,8,true,true,true);
+        early.Rows[2]=M(2) with {Kind="photo", PhotoCount=1};
+        early.Rows[3]=M(3) with {Kind="link"};
+        var later=early with {Rows=early.Rows.ToArray()};
+        later.Rows[2]=early.Rows[2] with {PhotoCount=4};
+        later.Rows[3]=early.Rows[3] with {Kind="reel"};
+        using var db=new Store(Db);
+        var result=await new Counter(new Fake(early,early,early,later),db,Fast(),_=>{})
+            .Run(Checkpoint.New(T),false,default);
+        Assert.Equal("COMPLETED",result.State);
+        Assert.Equal(8,result.Total);
+        Assert.Equal(4,result.Photos);
+        Assert.Equal(1,result.PhotoMessages);
+        Assert.Equal(0,result.Links);
+        Assert.Equal(1,result.Reels);
+        var file=Path.Combine(folder,"album.bak");
+        db.BackupHistory(file);
+        using var dest=new Store(Path.Combine(folder,"copy.db"));
+        Assert.Equal(1,dest.RestoreHistory(file));
+        Assert.Null(dest.Disagreement(result.Id,later.Rows[2],false));
+        var grown=dest.ConfirmMedia(result,later.Rows[2] with {PhotoCount=6})!;
+        Assert.Equal(6,grown.Photos);
+        Assert.Equal(8,grown.Total);
+        Assert.Null(dest.ConfirmMedia(grown,later.Rows[2]));
+    }
+    [Fact]
+    public async Task GroupSenderChangeDoesNotGetCertified()
+    {
+        using var db = new Store(Db);
+        var f=F(0,8,true,true,true);
+        var changed=f with { Rows=[M(0),M(1) with {Sender="SomeoneElse"},..Rows(2,6)] };
+        var result=await new Counter(new Fake(f,f,f,changed),db,Fast(),_=>{}).Run(Checkpoint.New(T),false,default);
+        Assert.Equal("STALLED",result.State);
+        Assert.Equal("conflicting sender",db.Disagreement(result.Id,changed.Rows[1],false));
+        Assert.Throws<CoverageException>(()=>MessageIdentityEngine.Merge([M(1),changed.Rows[1]]));
+    }
+
+    [Fact]
+    public async Task EarlyChecksRequireStableWindowsAndResetAfterAWait()
+    {
+        var timing=Fast();
+        for(int i=0;i<3;i++)
+        {
+            Assert.False(timing.CanPollEarly);
+            timing.ObserveClean(true);
+        }
+        Assert.True(timing.CanPollEarly);
+        await timing.Wait(0,default);
+        Assert.True(timing.CanPollEarly);
+        await timing.Wait(1,default);
+        Assert.False(timing.CanPollEarly);
+        for(int i=0;i<3;i++)timing.ObserveClean(true);
+        timing.ObserveClean(false);
+        Assert.False(timing.CanPollEarly);
+    }
+
+    [Fact]
+    public void AlbumBreakdownIsValidated()
+    {
+        using var db=new Store(Db);
+        var a=db.Commit(Checkpoint.New(T),[M(2) with { Kind="photo", PhotoCount=3 }],[]);
+        Assert.True(db.MatchesTotals(a));
+        Assert.False(db.MatchesTotals(a with {Photos=2}));
+        Assert.False(db.MatchesTotals(a with {PhotoMessages=3}));
+    }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TransientBeforeTheFirstCommitIsAnObligation(bool returns)
+    {
+        using var db = new Store(Db);
+        var whole = F(0,9,true,true,true);
+        var absent = whole with {Rows = [..Rows(0,4),..Rows(5,4)]};
+        var witness = absent with {Transient=[["id3","id4","id5"]]};
+        var result = await new Counter(new Fake(absent,witness,returns?whole:absent),db,Fast(),_=>{})
+            .Run(Checkpoint.New(T),false,default);
+        Assert.Equal(returns?"COMPLETED":"STALLED",result.State);
+        Assert.Equal(returns?9:0,result.Total);
+        Assert.Equal(returns?0:1,result.Awaiting);
+    }
+
+    [Fact]
+    public async Task SeveralSlotsWithALateCallRemainOrdered()
+    {
+        using var db=new Store(Db);
+        var full=F(0,12,true,true,true);
+        var waiting=full with {Rows=[..Rows(0,3),..Rows(5,7)],
+            Gaps=[new("id2","id3","id4"),new("id3","id4","id5")]};
+        var call=waiting with {CallActive=true};
+        var scan=await new Counter(new Fake(waiting,full,call,full),db,Fast(),_=>{})
+            .Run(Checkpoint.New(T),false,default);
+        Assert.Equal(12,scan.Total);
+        Assert.Equal(0,scan.Awaiting);
+        Assert.Equal("COMPLETED",scan.State);
+        Assert.True(db.AllKnown(scan.Id,full.Rows.Select(x=>x.Key).ToArray()));
+    }
     static ScanControl Fast() => new() { Delay = (_, ct) => Task.CompletedTask };
     [Theory]
     [InlineData("https://www.facebook.com/messages/t/1", true)]

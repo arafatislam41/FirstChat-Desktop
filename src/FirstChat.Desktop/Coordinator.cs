@@ -7,6 +7,7 @@ public record Options
     public bool Bangla { get; set; }
     public int Theme { get; set; }
     public int Speed { get; set; } = 1;
+    public bool EarlyPoll { get; set; }
     public bool Tray { get; set; } = true;
     public bool Notify { get; set; } = true;
     public bool Names { get; set; }
@@ -51,12 +52,38 @@ public sealed partial class Coordinator : ObservableObject
     public bool QueuePaused = true;
     public bool Running => cancel != null;
     public bool Paused => control.Paused;
+    public bool PauseAcknowledged => control.PauseAcknowledged;
     CancellationTokenSource? cancel;
     ScanControl control = new();
     public volatile bool RetryRequested;
     public bool UserPaused { get; private set; }
-    public long LastMinute { get; private set; }
-    readonly Queue<(long Time, long Total)> rates = new();
+    readonly Queue<(long Time, long Added)> rates = new();
+    long? reportedTotal;
+    long started;
+    public long LastMinute => Activity()[^1];
+    public long[] Activity()
+    {
+        long now = Environment.TickCount64;
+        while (rates.Count > 0 && now - rates.Peek().Time >= 600_000) rates.Dequeue();
+        long[] series = new long[Math.Clamp((int)((now - started) / 60_000) + 1, 1, 10)];
+        foreach (var item in rates)
+        {
+            int bucket = series.Length - 1 - (int)((now - item.Time) / 60_000);
+            if (bucket >= 0) series[bucket] += item.Added;
+        }
+        return series;
+    }
+
+    public bool UpdateStopped { get; private set; }
+    public Checkpoint? DashboardSession()
+    {
+        if (Active != null) return Last?.Thread == Active.Route || Active.Mode == "Import" ? Last : null;
+        if (string.IsNullOrWhiteSpace(Selected)) return null;
+        if (UpdateStopped && Last?.Thread == Selected) return History.FirstOrDefault(s=>s.Id==Last.Id);
+        if (Last?.Thread == Selected && Last.Mode is "Count" or "Scroll" or "Hybrid" or "Live")
+            return Last;
+        return History.FirstOrDefault(s => s.Thread == Selected && s.Mode is "Count" or "Scroll" or "Hybrid" or "Live");
+    }
     public bool Suspended;
     public bool Offline;
     [ObservableProperty] string message = "Ready";
@@ -71,14 +98,16 @@ public sealed partial class Coordinator : ObservableObject
         if (Running) return null;
         bool logging = job.LogText && job.Mode is "Count" or "Import" or "Live";
         if (browser != null) browser.LogText = logging;
-        rates.Clear(); LastMinute = 0; UserPaused = false;
+        UpdateStopped = false;
+        rates.Clear(); started = Environment.TickCount64; reportedTotal = job.Id == null ? 0 : null; UserPaused = false;
         Active = job; cancel = new(); var ct = cancel.Token;
         control = new() { Interval = Delay }; Message = "INITIALIZING"; Last = null;
         var progress = new Progress<ProgressInfo>(p => { if (!ReferenceEquals(Active,job)) return;
             long now = Environment.TickCount64;
-            rates.Enqueue((now,p.Session.Total));
-            while (rates.Count > 1 && rates.Peek().Time < now - 60000) rates.Dequeue();
-            LastMinute = Math.Max(0, p.Session.Total - rates.Peek().Total);
+            if (reportedTotal is long previous && p.Session.Total > previous)
+                rates.Enqueue((now,p.Session.Total-previous));
+            reportedTotal = p.Session.Total;
+            while (rates.Count > 0 && rates.Peek().Time <= now - 600_000) rates.Dequeue();
             Last = p.Session; if (!Paused) Message = p.Session.State + "  ·  " + p.Detail; });
         Action<ProgressInfo> emit = ((IProgress<ProgressInfo>)progress).Report;
         try
@@ -114,7 +143,9 @@ public sealed partial class Coordinator : ObservableObject
                 }
                 if (job.Mode is "Count" or "Update" or "Scroll")
                 {
-                    if (Settings.Speed != 0) control.Settle = (ms, token) => browser.Settle(job.Route, ms, token);
+                    bool accelerated = Settings.EarlyPoll;
+                    if (Settings.Speed != 0) control.Settle = (ms, token) =>
+                        browser.Settle(job.Route, ms, token, accelerated && control.CanPollEarly);
                     var engine = new Counter(browser, store, control, emit);
                     var counted = await engine.Run(s, Settings.Names, ct, job.Mode == "Update");
                     if (job.Mode != "Count" || !job.CatchUp || counted.State != "COMPLETED" || ct.IsCancellationRequested)
@@ -124,6 +155,9 @@ public sealed partial class Coordinator : ObservableObject
                 }
                 return await Search(browser, store, s, job, emit, ct);
             }, ct);
+            bool StoredComplete(string id) { using var saved = Open(); return saved.Read(id)?.State=="COMPLETED"; }
+            UpdateStopped = result.State != "COMPLETED" && (job.Mode == "Update" ||
+                job.CatchUp && StoredComplete(result.Id));
             Last = result; Viewing = result.Id; if (!Message.StartsWith(result.State + "  ·")) Message = result.State;
             return result;
         }
