@@ -35,7 +35,7 @@ FirstChat Desktop counts individual messages in a conversation you select. Compa
 - **One dashboard for the selected chat.** Inspect saved counts, pending checks, recent throughput, recovery, and media. Resume a saved scan or update a compatible completed one.
 - **Album corrections.** Extra photos in a previously counted message update photo items. Changes to sender identity or event classification require verification.
 
-For test scope and limitations, read the [Beta 5 test record](docs/TESTING.md). All screenshots use artificial data.
+In 30 paired synthetic replays per size, earlier checks reduced median time by **23.53%** for 1,000 messages and **27.01%** for 10,000. All 120 runs matched the expected IDs and sender totals. A real Messenger chat can load at a different speed. See the [Beta 5 test record](docs/TESTING.md) and [raw replay results](docs/beta5-replay.csv). All screenshots use artificial data.
 
 ## Features from Beta 4
 

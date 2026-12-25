@@ -2,6 +2,24 @@
 
 ## Beta 5 · Windows x64
 
+### Results
+
+The [clean Windows run](https://github.com/arafatislam41/FirstChat-Desktop/actions/runs/51772485160) passed all 117 unit tests, abrupt process exit in both insertion and unrendered-slot cases, 1,500 generated scenarios, the delayed WebView2 suite, and the installer and portable tests. The runner installed the checksum-pinned Beta 4 build, created synthetic history, upgraded, reinstalled, restored that history from backup and checked removal. The local run included 15,000 generated scenarios. The separate desktop acceptance suite verified an accessible primary action, pause feedback, actual pause acknowledgement, resume, a narrow window and five export formats.
+
+| Synthetic messages | Normal median | Earlier checks median | Time saved | Normal P95 | Earlier checks P95 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 46.948 s | 35.901 s | 23.53% | 47.116 s | 36.505 s |
+| 10,000 | 428.762 s | 312.952 s | 27.01% | 431.106 s | 319.861 s |
+
+[All 120 runs](beta5-replay.csv) matched the expected IDs and sender totals. Each size has 30 paired comparisons. P95 uses the nearest rank. The faster option took less time in 30 of 30 short pairs and 29 of 30 long pairs. Checks were preserved at 200 reads per 1,000 and 2,000 reads per 10,000. The release code was checked again over three additional pairs at each size. All twelve runs matched, with median reductions of 24.02% and 27.31%. Separate delayed-row tests with 1.35, 2 and 5 second delays each recovered all 100 records.
+
+| Development soak | Elapsed | Expected | Saved | Peak app working set | Largest sampled browser group working set |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two hours | 7,201.1 s | 283,300 | 283,300 | 140,746,752 bytes | 348,897,280 bytes |
+| Eight hours | 28,802.6 s | 1,033,940 | 1,033,940 | 141,590,528 bytes | 379,564,032 bytes |
+
+The soak exercises a hidden WebView2 fixture and repeated database commits, with a two-second delay between batches. The number of processed batches depends on machine load. Browser group samples sum working sets across the profile's processes and may include shared pages. The soak checks the final record and duplicate counts, sender balance and empty text journal. It does not simulate live network availability.
+
 ### Incomplete rows and recovery
 
 On the original Beta 4 implementation, the new WebView2 regression returned COMPLETED with 99 out of 100 when a row was present but lacked a layout box for 2 seconds. The new reader records pending slots within the same traversal as visible rows. The counter rechecks the neighbours and saved boundary. Hidden slots are never counted. The regression rejects any incorrect ID set, duplicate write, sender split, total or completion status.

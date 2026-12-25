@@ -10,6 +10,17 @@ A count can look complete even when a message never finished loading. In a contr
 - **Dashboard.** View saved, sent, received, unknown-sender and pending counts together. Inspect recent throughput, last progress, media and recovery. The dashboard offers Resume or Update based on the selected chat. Incomplete work and file imports have distinct labels.
 - **Local data.** Text logging remains off by default. Saved progress and backup now include unresolved order evidence and album sizes. Share aggregate reports only after checking their contents.
 
+## Checks before release
+
+The [Windows CI run](https://github.com/arafatislam41/FirstChat-Desktop/actions/runs/51772485160) passed 117 unit tests, interrupted-process recovery, delayed rows, a Beta 4 upgrade and portable launch. Two local endurance tests matched 283,300 records in two hours and 1,033,940 in eight hours.
+
+| Controlled WebView2 replay | Normal median | With early checks | Reduction |
+| --- | ---: | ---: | ---: |
+| 1,000 messages | 46.948 s | 35.901 s | 23.53% |
+| 10,000 messages | 428.762 s | 312.952 s | 27.01% |
+
+These are 30 paired development runs per size, with fixed synthetic scroll distances. Real Messenger timing varies. See the [test record](https://github.com/arafatislam41/FirstChat-Desktop/blob/v1.0.0-beta.5/docs/TESTING.md) for scope and limitations.
+
 ## Before upgrading
 
 Save your current scan. Under Privacy, create a backup and keep it private. Exit from the tray, then use the x64 installer or extract the portable archive into a new directory. The Windows binaries are unsigned. The SHA-256 file is for integrity checks. Older results retain their original verification level. For a fresh check of prior history, start a separate full count.
