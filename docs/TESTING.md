@@ -24,6 +24,21 @@ A child process exited immediately after a pending ID was persisted. The parent 
 
 The packaged application supports `--soak <fresh-local-directory>` (two hours) and `--overnight <fresh-local-directory>` (eight hours). Each runs a synthetic hidden WebView2 and verifies storage and sender counts. Keep the machine awake. These are independent of live Messenger and the full traversal algorithm.
 
+### Beta 4 measurements and their scope
+
+Both hidden WebView2 tests used an early Beta 4 development build and separate local profiles. Each batch presented 100 synthetic IDs with a 20-ID overlap after the first batch. The harness checked the running total and sender split at each step, then checked the database totals, duplicate count and empty default journal. These tests exercise sustained browser reads and storage. The packaged scan, real network, calls and end-to-end traversal have separate coverage.
+
+| Duration | Expected | Stored | Peak app memory |
+| --- | ---: | ---: | ---: |
+| 7,200.3 seconds | 283,060 | 283,060 | 138,645,504 bytes |
+| 28,802.2 seconds | 1,133,220 | 1,133,220 | 138,186,752 bytes |
+
+The separate storage run retained 1,100,000 records, excluded 11,000 deliberately repeated IDs and found zero missing or misattributed records. It used 136.948 seconds of wall time, 106.109 CPU seconds and 72,937,472 bytes peak working set. App memory excludes WebView2 processes.
+
+Five development replays in each mode returned 1,000 messages with 500 self sends. Median wall time was 47.747 seconds adaptive and 140.683 seconds with fixed waits. A separate jump simulation compared nearby recovery with searching again from the newest end at five offsets. Median requested delay fell from 70.36 to 1.98 seconds. Simulated delays do not predict live recovery time.
+
+[Clean Windows CI](https://github.com/arafatislam41/FirstChat-Desktop/actions/runs/51650213740) verified the pinned Beta 3 installer, synthetic history, upgrade to Beta 4, same-version reinstall, local history backup and restore, removal and portable launch. No personal profile was involved.
+
 ## Beta 3 · Local verification
 
 All 82 .NET tests passed. Resume tests cover both previously counted players that disappear and remount and newly loaded players at the saved edge. Six voice players mounting together reproduced a false stall after four verified corrections. Resetting the retry limit after each persisted correction allowed all six classifications to be updated without changing the total. A regression fixture starts with a 10-message window missing one of the first nine records, then delivers the complete window after the third observation. Beta 2 incorrectly reported 9 as complete in six cases. Beta 3 counted all 10 in each case. The newest slot is deliberately excluded because it defines the initial cutoff. Other tests cover role conflicts, stale saves, hint rejection, hybrid mismatches, DPAPI journal rollback and deletion.

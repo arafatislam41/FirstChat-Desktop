@@ -96,7 +96,9 @@ Use only conversations you have permission to process. Sign in on the provider p
 | Beta 1 Windows 11 x64 packaging | Setup, reinstall, uninstall and portable launch passed |
 | Beta 1 live Messenger | Partial background count and pause/resume verified. Full accuracy remains unverified. |
 
-A local WebView2 replay counted 1,000 records in **48.0 seconds** with adaptive settling and **140.7 seconds** with fixed base delays. Each run observed 500 self sends. Actual Messenger loading and recovery may take much longer.
+In five local WebView2 replays per mode, median time for 1,000 messages was **47.747 seconds** with adaptive settling and **140.683 seconds** with fixed base delays. Each run observed 500 self sends. Actual Messenger loading and recovery may take much longer.
+
+Two separate hidden-window tests on a development build matched all 283,060 expected synthetic records in two hours and all 1,133,220 in eight hours. The [clean Windows upgrade test](https://github.com/arafatislam41/FirstChat-Desktop/actions/runs/51650213740) also passed.
 
 These benchmarks exclude live network delays. All screenshots use synthetic records. [Test methods](docs/TESTING.md) · [Raw benchmark data](docs/performance.json) · [Roadmap](ROADMAP.md)
 
