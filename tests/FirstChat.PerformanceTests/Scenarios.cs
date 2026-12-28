@@ -3,12 +3,106 @@ using FirstChat;
 static class Scenarios
 {
     const string Thread = "https://fixture.invalid/t/test";
-    sealed class Feed(Frame[] steps) : IConversationAdapter
+    sealed class Feed(Frame[] steps,int maxReads=128) : IConversationAdapter
     {
         int read;
         public Task<Frame> ObserveAsync(string route, CancellationToken token) =>
-            Task.FromResult(read < 128 ? steps[Math.Min(read++,steps.Length-1)] : throw new Exception("No convergence"));
+            Task.FromResult(read < maxReads ? steps[Math.Min(read++,steps.Length-1)] : throw new Exception("No convergence"));
         public Task MoveAsync(string route, string action, CancellationToken token) => Task.CompletedTask;
+    }
+
+    sealed class TwoWindows(Frame bottom,Frame top) : IConversationAdapter
+    {
+        public int Moves;
+        int reads;
+        public Task<Frame> ObserveAsync(string route,CancellationToken token) =>
+            Task.FromResult(++reads>100 ? throw new InvalidDataException("Failed to locate displaced prefix") :
+                Moves==0 ? bottom : top);
+        public Task MoveAsync(string route,string action,CancellationToken token)
+        {
+            if(action is not ("older" or "careful") || ++Moves!=1) throw new InvalidDataException("Unexpected movement");
+            return Task.CompletedTask;
+        }
+    }
+
+    static async Task ClippedStartup(Store db,Frame full,bool child)
+    {
+        var extra=new Item("extra","You",true,null,"voice");
+        var rows=full.Rows;
+        var partial=full with {Rows=[..rows[..3],extra,..rows[4..]]};
+        var control=new ScanControl {Delay=(_,_)=>Task.CompletedTask};
+        if(child)
+        {
+            await new Counter(new Feed([full,partial]),db,control,p=>{
+                if(p.Session.StartupWindows is {Length:>0}) Environment.Exit(75);
+            }).Run(Checkpoint.New(Thread),false,default);
+            throw new InvalidDataException("Did not persist both startup views");
+        }
+        var saved=db.Recent().Single();
+        if(saved.Total!=0 || saved.Awaiting!=1 || saved.StartupWindows is not {Length:>0})
+            throw new InvalidDataException("Lost startup order");
+        Item[] expected=[..rows[..4],extra,..rows[4..]];
+        var newer=new Item("new","You",true,null,"text");
+        var bottom=full with {Rows=[..expected[2..],newer],Top=false,Evidence=false};
+        var top=full with {Rows=expected[..7],Bottom=false};
+        var windows=new TwoWindows(bottom,top);
+        var cp=await new Counter(windows,db,control,_=>{}).Run(saved,false,default);
+        if(cp.State!="COMPLETED" || cp.Total!=11 || cp.Voices!=1 || cp.Duplicates!=0 || cp.Awaiting!=0 ||
+            windows.Moves!=1 || !db.MatchesTotals(cp) || db.Has(cp.Id,newer.Key) ||
+            !db.AllKnown(cp.Id,expected.Select(x=>x.Key).ToArray()))
+            throw new InvalidDataException("Clipped startup recovery failed");
+    }
+
+    static async Task InterruptedReview(Store db,Frame full,bool child,string file,bool startup)
+    {
+        var control=new ScanControl {Delay=(_,_)=>Task.CompletedTask};
+        var rows=full.Rows;
+        var extra=new Item("late","You",true,null,"voice");
+        var original=full with {Rows=rows[..5]};
+        var altered=original with {Rows=[rows[0],rows[1],extra,rows[3],rows[4]]};
+        var correct=original with {Rows=[..rows[..3],extra,rows[3],rows[4]]};
+        if(child)
+        {
+            if(startup)
+            {
+                var wrong=original with {Rows=[rows[0],rows[9],rows[1],rows[3],rows[2],rows[4]]};
+                var held=await new Counter(new Feed([original,altered,wrong]),db,control,_=>{})
+                    .Run(Checkpoint.New(Thread),false,default);
+                if(held.StartupConflict && held.State=="STALLED") Environment.Exit(75);
+                throw new InvalidDataException("Expected startup conflict");
+            }
+            var saved=original with {Rows=[rows[0],rows[1],rows[3],rows[4]]};
+            var gap=original with {Busy=true,Gaps=[new("m2","late","m3")]};
+            using var cancel=new CancellationTokenSource();
+            var pending=await new Counter(new Feed([saved,saved,saved,original,gap]),db,control,p=>{
+                if(p.Session.Rendering!=null) cancel.Cancel();
+            }).Run(Checkpoint.New(Thread),false,cancel.Token);
+            await new Counter(new Feed([correct]),db,control,p=>{
+                if(p.Session.Review is {Length:>0} && p.Session.Pending!=null &&
+                    p.Session.Rendering!=null && p.Session.Total==4) Environment.Exit(75);
+            }).Run(pending,false,default);
+            throw new InvalidDataException("Expected interrupted review");
+        }
+        var cp=db.Recent().Single();
+        if(startup ? !cp.StartupConflict || cp.StartupExtra?.Length!=1 || cp.StartupExtra[0]!=extra.Key :
+            cp.Pending==null || cp.Rendering==null || cp.Review is not {Length:>0} || cp.Total!=4)
+            throw new InvalidDataException("Lost restart evidence");
+        var report=Analytics.Compute(db,cp,false).Summary;
+        if(report.Review!=null || report.Pending!=null || report.Rendering!=null || report.StartupPrefix!=null ||
+            report.StartupExtra!=null || report.StartupWindows!=null || report.StartTip!=null || report.Awaiting!=cp.Awaiting)
+            throw new InvalidDataException("Unredacted evidence");
+        string backup=file+".fchistory";
+        if(db.BackupHistory(backup)!=1) throw new InvalidDataException("Backup failed");
+        using var restored=new Store(file+".restored");
+        if(restored.RestoreHistory(backup)!=1) throw new InvalidDataException("Restore failed");
+        var reopened=restored.Read(cp.Id)!;
+        if(reopened.OrderWindows!=cp.OrderWindows || reopened.Awaiting!=cp.Awaiting)
+            throw new InvalidDataException("Backup changed evidence");
+        var done=await new Counter(new Feed([correct]),restored,control,_=>{}).Run(reopened,false,default);
+        if(done.State!="COMPLETED" || done.Total!=6 || done.Awaiting!=0 || done.Voices!=1 ||
+            done.Duplicates!=0 || done.OrderWindows<=cp.OrderWindows || !restored.MatchesTotals(done) ||
+            !restored.AllKnown(done.Id,correct.Rows.Select(x=>x.Key).ToArray()))
+            throw new InvalidDataException("Recovery from interrupted backup failed");
     }
 
     public static async Task CrashProbe(string file, bool child)
@@ -17,16 +111,38 @@ static class Scenarios
         using var db=new Store(file);
         var full=new Frame(Thread, Enumerable.Range(0,10).Select(i=>new Item($"m{i}","You",true,null,"text")).ToArray(),
             true,true,true,false,false);
+        if(Path.GetFileName(file) is "range.db" or "conflict.db")
+        {
+            await InterruptedReview(db,full,child,file,Path.GetFileName(file)=="conflict.db");
+            return;
+        }
+        if(Path.GetFileName(file)=="clipped-startup.db")
+        {
+            await ClippedStartup(db,full,child);
+            return;
+        }
         var early=full with {Rows=full.Rows.Where((_,i)=>i!=3).ToArray()};
         bool slot=Path.GetFileName(file)=="unrendered.db";
+        bool startup=Path.GetFileName(file)=="startup.db";
         if(slot)early=early with {Busy=true,Gaps=[new("m2","m3","m4")]};
         var state=child?Checkpoint.New(Thread):db.Recent().Single();
-        if (!child && (state.Total!=(slot?0:9) || state.Awaiting!=1)) throw new InvalidDataException("Lost checkpoint");
-        var cp=await new Counter(new Feed(child?[early,early,early,full]:[full]),db,
+        if (!child && (state.Total!=(slot||startup?0:9) || state.Awaiting!=1)) throw new InvalidDataException("Lost checkpoint");
+        Frame[] sequence=child ? startup ? [full,early] : [early,early,early,full] : [full];
+        if(startup && !child)
+        {
+            // Three startup observations per retry, bounded even if the key never returns.
+            var held=await new Counter(new Feed([early],180),db,new ScanControl{Delay=(_,_)=>Task.CompletedTask},_=>{})
+                .Run(state,false,default);
+            if(held.Total!=0 || held.State!="STALLED" || held.Awaiting!=1) throw new InvalidDataException("Skipped missing startup row");
+            state=db.Read(held.Id)!;
+            sequence=[full with {Rows=[..full.Rows,new Item("new","You",true,null,"text")]}];
+        }
+        var cp=await new Counter(new Feed(sequence),db,
             new ScanControl{Delay=(_,_)=>Task.CompletedTask}, p=>{
                 if (child && p.Session.Awaiting==1) Environment.Exit(75);
             }).Run(state,false,default);
-        if(cp.Total!=10 || cp.State!="COMPLETED" || !db.MatchesTotals(cp)) throw new InvalidDataException("Recovery failed");
+        if(cp.Total!=10 || cp.State!="COMPLETED" || !db.MatchesTotals(cp) || cp.Duplicates!=0 ||
+            !db.AllKnown(cp.Id,full.Rows.Select(x=>x.Key).ToArray())) throw new InvalidDataException("Recovery failed");
     }
 
     public static async Task Run(int count, string file)

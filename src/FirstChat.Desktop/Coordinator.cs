@@ -14,7 +14,7 @@ public record Options
     public bool Battery { get; set; }
     public bool Awake { get; set; }
     public bool Startup { get; set; }
-    public bool Beta { get; set; } = true;
+    public bool Beta { get; set; }
     public int Days { get; set; } = 30;
     public string Words { get; set; } = "";
     public int Search { get; set; } = 0;
@@ -135,11 +135,24 @@ public sealed partial class Coordinator : ObservableObject
                 if (s.Thread != job.Route) throw new InvalidDataException();
                 if (job.Mode == "Live")
                 {
-                    var batch = await browser.ObserveAsync(job.Route, ct);
-                    if (batch.Busy || batch.Rows.Length == 0) throw new CoverageException("No records");
-                    var rows = batch.Rows.Where(x => x.Stable).GroupBy(x => x.Id).Select(MessageIdentityEngine.Merge).ToArray();
-                    if (rows.Length == 0) throw new CoverageException("No verified IDs");
-                    return store.Commit(s with { State = "PARTIALLY_COMPLETED", Ambiguous = batch.Rows.Any(x => !x.Stable) }, rows, [], Settings.Names, ct);
+                    // This mode only counts the mounted window. A visual
+                    // refresh can be retried in place without scrolling.
+                    for(int retry=0;;retry++)
+                    {
+                        var batch = await browser.ObserveAsync(job.Route, ct);
+                        if (batch.Busy || batch.Lost || batch.Block!=HistoryBlock.None || batch.Rows.Length == 0)
+                            throw new CoverageException("No records");
+                        var rows = MessageIdentityEngine.MergeWindow(batch.Rows.Where(x => x.Stable).ToArray());
+                        if (rows.Length == 0) throw new CoverageException("No verified IDs");
+                        var reason=await browser.CheckHistoryAsync(job.Route,ct);
+                        if(reason==HistoryBlock.Recheck && retry<3)
+                        {
+                            await control.Wait(150*(retry+1),ct);
+                            continue;
+                        }
+                        if(reason!=HistoryBlock.None) throw new CoverageException("Conversation changed");
+                        return store.Commit(s with { State = "PARTIALLY_COMPLETED", Ambiguous = batch.Rows.Any(x => !x.Stable) }, rows, [], Settings.Names, ct);
+                    }
                 }
                 if (job.Mode is "Count" or "Update" or "Scroll")
                 {

@@ -1,4 +1,25 @@
-# 1.0.0-beta.5 · [Windows prerelease](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.5)
+# [1.0.0 · Windows x64](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0)
+
+- Retain clipped neighbours and adjacent missing slots through interrupted reviews and backups. Keep conflicting startup reads out of the saved order.
+- Recheck temporary visual changes before writing, detect lost introductory evidence and recognize long recovery prompts and visible action labels.
+- Wait for displaced saved endpoints when older IDs are already visible. Keep ordinary arrival probes out of the loading retry count.
+- Verify startup order across viewport changes. Prevent a displaced row from being counted in the wrong position.
+- Recover a pending insertion and an unresolved row together. Preserve missing rows beside a newly observed neighbour.
+- Hold at a delayed saved boundary, re-read after a pause during saving and reject stale media, call, visibility and text observations. Ignore ordinary message rows and hidden dialog controls when checking for recovery prompts.
+- Hold counting when recognized Messenger sync, restore, login, offline or call notices interrupt history loading. Explain the interruption in English and Bengali.
+- Preserve the first window and missing IDs through an abrupt exit before the first batch. Ignore new arrivals beyond the saved cutoff.
+- Wait longer for delayed rows, reduce movement after a slow overlap and recheck the oldest messages before completion. Keep the previous total if the evidence disagrees.
+- See [Messenger history checks and limits](docs/MESSENGER-RELIABILITY.md) for the scope of the offline tests.
+- Preserve both IDs when a message row is reused during a call. Ignore sender and date metadata from hidden or quoted replies.
+- Resume interrupted insertions across smaller views and preserve richer media evidence. Avoid repeated stalls when a legacy album grows.
+- Store just the repaired pairs when all earlier pairs are verified. Preserve a full order on the first repair of an incomplete chain.
+- Check stored order across batches and backups. Preserve uncertain counts when rows disappear, conflict or move.
+- Recheck late voice notes and growing albums together with new messages. Keep calls separate from recovered messages.
+- Verify missing rows, hidden copies, caption links, reversed layouts and interrupted views in isolated WebView2 tests.
+- Report the number of matched records and the reason a saved-range review stopped in English and Bengali.
+- See [local audit and limitations](docs/BETA5-AUDIT.md) for verification scope.
+
+## Additional changes since Beta 4
 
 - Recover stalled counts from Task manager or Dashboard. Verify saved IDs, senders and boundary order before merging any confirmed interior messages. Keep the original total on cancellation or disagreement.
 - Retain unresolved render evidence across process interruption and withhold completion until the ordered records are verified.

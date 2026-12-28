@@ -10,12 +10,12 @@
 ![Windows](https://img.shields.io/badge/Windows-x64-0078d4)
 ![.NET](https://img.shields.io/badge/.NET-10-512bd4)
 [![License](https://img.shields.io/badge/license-MIT-168272)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.0--beta.5-orange)](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0-beta.5)
+[![Version](https://img.shields.io/badge/version-1.0.0-blue)](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0)
 ![Downloads](https://img.shields.io/github/downloads/arafatislam41/FirstChat-Desktop/total)
 
-**Beta 5 · [What changed](docs/RELEASE.md) · [Upgrade from earlier betas](docs/INSTALL.md#upgrade-from-beta-1)**
+**v1.0.0 · [What changed](docs/RELEASE.md) · [Upgrade from earlier betas](docs/INSTALL.md#upgrade-from-beta-1)**
 
-**[Download installer](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.5/FirstChat-Desktop-Setup-v1.0.0-beta.5-x64.exe) · [Portable ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.5/FirstChat-Desktop-v1.0.0-beta.5-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0-beta.5/SHA256SUMS.txt)**
+**[Download installer](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/FirstChat-Desktop-Setup-v1.0.0-x64.exe) · [Portable ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/FirstChat-Desktop-v1.0.0-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/SHA256SUMS.txt)**
 
 [বাংলা নির্দেশিকা](README.bn.md) · [Installation](docs/INSTALL.md) · [Known limitations](docs/RELEASE.md) · [Privacy](PRIVACY.md)
 
@@ -24,11 +24,11 @@
 FirstChat Desktop counts individual messages in a conversation you select. Compare sender totals, explore activity by date and save a report on your PC. The app uses its own browser profile and works independently of the Chrome extension.
 
 > [!IMPORTANT]
-> **Beta for personal analysis.** Local tests passed for counting, tray operation and exports. A limited live scan resumed and added further records before a planned stop. Full counts remain unverified. Search stalled in Beta 1. Check coverage before relying on totals or dates. The Windows binaries are unsigned.
+> **Coverage and limitations.** Local tests passed for counting, tray operation and exports. A limited live scan resumed and added further records before a planned stop. Full counts remain unverified. Search stalled in Beta 1. Check coverage before relying on totals or dates. The Windows binaries are unsigned.
 
 ![Dashboard with synthetic data](assets/dashboard-review.png)
 
-## New in Beta 5
+## New in 1.0.0
 
 - **Wait for incomplete rows.** The counter saves the position of an unresolved message slot and checks its neighbours before proceeding. Stop and resume preserves that obligation. An unverifiable slot leaves a partial result.
 - **Verify and resume.** If a saved scan stops on an unfamiliar message, select the same chat and use **Task manager → Verify and resume**. The total stays fixed while FirstChat checks the saved range. Only confirmed additions can change the total. A conflicting history stays incomplete.
@@ -36,7 +36,7 @@ FirstChat Desktop counts individual messages in a conversation you select. Compa
 - **One dashboard for the selected chat.** Inspect saved counts, pending checks, recent throughput, recovery, and media. Resume a saved scan or update a compatible completed one.
 - **Album corrections.** Extra photos in a previously counted message update photo items. Changes to sender identity or event classification require verification.
 
-In 30 paired synthetic replays per size, earlier checks reduced median time by **23.53%** for 1,000 messages and **27.01%** for 10,000. All 120 runs matched the expected IDs and sender totals. A real Messenger chat can load at a different speed. See the [Beta 5 test record](docs/TESTING.md) and [raw replay results](docs/beta5-replay.csv). All screenshots use artificial data.
+In 30 paired synthetic development replays per size, earlier checks reduced median time by **23.53%** for 1,000 messages and **27.01%** for 10,000. All 120 runs matched the expected IDs and sender totals. A real Messenger chat can load at a different speed. See the [Beta 5 test record](docs/TESTING.md) and [raw replay results](docs/beta5-replay.csv). All screenshots use artificial data.
 
 <details>
 <summary>Recovering a stopped count in Task manager</summary>
@@ -65,7 +65,7 @@ In 30 paired synthetic replays per size, earlier checks reduced median time by *
 
 ## What happens when a scan is interrupted?
 
-| During a full count | Beta 5 behavior |
+| During a full count | Version 1.0 behavior |
 | --- | --- |
 | A new message arrives | The scan keeps its original cutoff. Choose **Update new messages** after completion to include later arrivals. |
 | A recognized call dialog appears | The app waits without scrolling or increasing the count. Call records are separate from messages. |
@@ -102,12 +102,12 @@ Use only conversations you have permission to process. Sign in on the provider p
 
 | Test | Result |
 | --- | --- |
-| Beta 5 unit tests | 133 passed, 0 failed |
-| Beta 5 saved history | 4,800 expected messages, two missed IDs recovered, 65 later arrivals excluded |
-| Beta 5 generated cases | 15,000 expected outcomes, including 4,000 successful resumptions |
-| Beta 5 delayed placeholder | 100 of 100 in the controlled 2-second delay case that returned 99 on Beta 4 |
+| Version 1.0 unit tests | 291 passed, 0 failed |
+| Saved history | 4,800 expected messages, two missed IDs recovered, 65 later arrivals excluded |
+| Generated recovery cases | 15,000 expected outcomes, including 4,000 successful resumptions |
+| Delayed history | 100 of 100 after a 90-second delay in WebView2 |
 | Beta 5 storage | 1,100,000 records, 11,000 inserted repeats, zero missing records or sender errors |
-| Beta 5 dashboard | Light, dark, Bengali, selected-session isolation, pause and resume tested |
+| Desktop dashboard | Light, dark, Bengali, selected-session isolation, pause and resume tested |
 | Briefly visible messages | 0 false completions in 8 interior positions, with recovery after reopening |
 | Generated scenarios | 10,000 cases, including 2,000 resumptions after safe stops |
 | Delayed rows | All nine positions tested returned 10 of 10, including both voice messages |

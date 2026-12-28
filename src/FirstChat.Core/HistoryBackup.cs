@@ -59,10 +59,13 @@ public sealed partial class Store
             using (var albums = Cmd("SELECT 1 FROM source.sqlite_master WHERE type='table' AND name='albums'"))
                 if (albums.ExecuteScalar() != null)
                     Exec("INSERT INTO main.albums SELECT session,mid,items FROM source.albums WHERE session IN (SELECT id FROM restoring)");
+            using (var windows = Cmd("SELECT 1 FROM source.sqlite_master WHERE type='table' AND name='order_windows'"))
+                if (windows.ExecuteScalar() != null)
+                    Exec("INSERT INTO main.order_windows SELECT session,ordinal,ids FROM source.order_windows WHERE session IN (SELECT id FROM restoring)");
             foreach (var id in ids)
             {
                 var saved = Read(id);
-                if (saved == null || saved.Id != id || !saved.Balanced || !MatchesTotals(saved))
+                if (saved == null || saved.Id != id || !saved.Balanced || !MatchesTotals(saved) || !HasOrderWindows(saved))
                     throw new InvalidDataException("Backup does not match its records");
             }
             Exec("DROP TABLE restoring");

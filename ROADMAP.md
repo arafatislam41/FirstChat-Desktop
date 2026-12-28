@@ -10,6 +10,8 @@
 - [x] Beta 4 pending IDs, duplicate and late media, quote filtering, import logs
 - [x] Local history backup, stale-write guard, simulated disk pressure and process-exit recovery
 - [x] Locked solution restore, generated scenarios, per-minute progress and diagnostics
+- [x] [Local history loading and recovery](docs/MESSENGER-RELIABILITY.md) with simulated delays, isolated WebView2, pre-commit checks and interrupted startup.
+- [ ] With separate permission, compare cold and warm Messenger loads against an independently measured interval. Verify actual restore, renderer recovery and reconnect behavior.
 - [ ] Resolve live search result detection, then verify date targeting and keyword exhaustion
 - [ ] Compare an entire authorized thread and media breakdown to independent ground truth
 - [ ] Verify real interruption recovery, notifications and multi-hour responsiveness

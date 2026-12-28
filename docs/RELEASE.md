@@ -1,37 +1,44 @@
-# FirstChat Desktop 1.0.0-beta.5 · Windows x64
+# FirstChat Desktop 1.0.0 · Windows x64
 
-A count can look complete even when a message never finished loading. In a controlled WebView2 test, Beta 4 reached the top of a 100-message list with 99 saved. Beta 5 now holds the position when it detects that kind of unfinished row. It waits for the row and its neighbours to line up before continuing.
+Count the messages Messenger makes available in a conversation you select. Compare sent and received totals, check voice notes and shared media, and save a report on your PC. The interface is available in English and বাংলা.
 
-## Changes
+## Download
 
-- **Counting and recovery.** A hidden message slot contributes zero messages. The scanner retains an unresolved slot across stop, restart, and history backup. An unresolved gap blocks completion. A permanently ambiguous slot can leave a scan stalled.
-- **Verify and resume.** When an unexpected record appears inside a saved count, open the same conversation and select **Verify and resume** in Task manager. The app scans the saved range again. A fresh arrival after the original cutoff stays outside that count. If a previous ID is missing or sender evidence differs, the saved total stays unchanged.
-- **Photos and voice.** One message can contain several photos. When extra photos arrive later, the stored item count can grow without adding a second message. Repeated players and quoted previews stay out of the total. Calls stay separate.
-- **Faster stable pages.** Settings → Processing → Check stable pages sooner enables an experimental timing option for Balanced and Performance. It starts checking after 140 ms following three clean overlapping observations. Eco is unchanged. Timing falls back after a delay or failed check. The option is off by default.
-- **Dashboard.** View saved, sent, received, unknown-sender and pending counts together. Inspect recent throughput, last progress, media and recovery. The dashboard offers Resume or Update based on the selected chat. Incomplete work and file imports have distinct labels.
-- **Local data.** Text logging remains off by default. Saved progress and backup now include unresolved order evidence and album sizes. Share aggregate reports only after checking their contents.
+- **[Windows installer](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/FirstChat-Desktop-Setup-v1.0.0-x64.exe)** for a per-user installation or upgrade.
+- **[Portable ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/FirstChat-Desktop-v1.0.0-x64.zip)** to extract into a new folder. Start `FirstChat.Desktop.exe`.
+- **[SHA-256 checksums](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/SHA256SUMS.txt)** for both downloads.
 
-## Checks before release
+The Windows binaries are **unsigned**. Windows may show a publisher warning. Compare the download with the corresponding checksum before running it. The .NET runtime is included. Microsoft Edge WebView2 Evergreen Runtime is required.
 
-The initial [Windows CI run](https://github.com/arafatislam41/FirstChat-Desktop/actions/runs/51772485160) passed 117 unit tests, interrupted-process recovery, delayed rows, a Beta 4 upgrade and portable launch. The expanded local suite passed 133 unit tests, including a 4,800-message recovery with two missed records and 65 later arrivals. Two local endurance tests matched 283,300 records in two hours and 1,033,940 in eight hours.
+## What changed since Beta 4
 
-| Controlled WebView2 replay | Normal median | With early checks | Reduction |
-| --- | ---: | ---: | ---: |
-| 1,000 messages | 46.948 s | 35.901 s | 23.53% |
-| 10,000 messages | 428.762 s | 312.952 s | 27.01% |
+- **Counting and media.** Message IDs and their order are checked across overlapping views. An album counts as one message, with a separate photo item count. Voice notes, links and reels have their own totals. Call events are separate. Quoted previews do not supply the sender of a reply.
+- **Delayed history.** Recognized connection, sync and call notices pause progress. When history is slow the app waits in place and takes smaller steps. It rechecks the oldest visible messages before marking a scan complete. Login or history restoration stays inside Messenger.
+- **Verify and resume.** Pending rows and their neighbours survive interruptions, even before the first batch. A review checks the saved range before changing totals. If a previous ID, order or sender cannot be verified, keep the partial result. Later arrivals stay outside the original cutoff until an Update.
+- **Dashboard and reports.** See the selected conversation's progress, recent counting rate, sender split, media and pending checks. Export JSON, CSV, Excel, HTML or PDF. Pending checks are never added to the message total.
+- **Local privacy.** Text logging is off by default. History and backups can include message ID hashes, timing and order metadata. Keep backups and reports private. Beta updates are optional for new installations.
 
-These are 30 paired development runs per size, with fixed synthetic scroll distances. Real Messenger timing varies. See the [test record](https://github.com/arafatislam41/FirstChat-Desktop/blob/v1.0.0-beta.5/docs/TESTING.md) for scope and limitations.
+## Upgrade and first use
 
-## Before upgrading
+1. Save active work with **Stop & save**. If available, use **Privacy & data → Save backup**. Exit FirstChat from the system tray.
+2. Run Setup or extract the portable ZIP into a new folder. Both editions share the same local Windows account data. Use one copy at a time.
+3. Verify **1.0.0** in **About**. Sign in and restore history only on the Messenger page if prompted. Select the original chat, then choose **Resume** or **Verify and resume**. Verification can revisit older pages. Opening a conversation can mark messages as read.
+4. Check coverage before relying on a total. Never add two partial results together. Update checks newer messages only. A separate full count is needed to reassess historical edits or deletions.
 
-If you have a development build marked Beta 5, install this release manually even if the displayed version matches. Save your current scan. Under Privacy, create a backup and keep it private. Exit from the tray, then use the x64 installer or extract the portable archive into a new directory. The Windows binaries are unsigned. The SHA-256 file is for integrity checks. Older results retain their original verification level. For a fresh check of prior history, start a separate full count.
+## Verification and limits
 
-## Scope
+The local suite passed 291 .NET tests and six abrupt-exit recovery probes. A synthetic WebView2 page showed 16 rows at a time. The app recovered one missing ID from a 47-record save and verified all 48, with no duplicates. A separate 90-second delayed-row replay verified 100 of 100 expected IDs.
 
-The real-world check was a bounded stop and resume on one authorized conversation, with text logging disabled. Its totals reconciled against local storage. It did not establish the total size of the conversation. An entirely unexposed message can leave no detectable trace. Updates cover newer messages only. Use a full count to check older edits and deletions. Live search and date navigation remain experimental. Results depend on the history the site renders.
+These are controlled tests. A previous bounded live check did not establish a full conversation total. Messenger may never render part of an encrypted history, and a message that leaves no visible trace cannot be detected. **Completed** applies to accessible history only. Search and date navigation remain experimental. FirstChat is independent of Meta and Messenger.
 
-## বাংলা
+[Installation and upgrade](https://github.com/arafatislam41/FirstChat-Desktop/blob/v1.0.0/docs/INSTALL.md) · [Test evidence](https://github.com/arafatislam41/FirstChat-Desktop/blob/v1.0.0/docs/TESTING.md) · [Privacy](https://github.com/arafatislam41/FirstChat-Desktop/blob/v1.0.0/PRIVACY.md)
 
-কোনো বার্তা লোড না হলে এখন অ্যাপ অপেক্ষা করে এবং সন্দেহ থাকলে আংশিক ফল রাখে। সেভ করা মোট, যাচাই বাকি, সাম্প্রতিক গতি, ছবি, ভয়েস ও শেয়ার ড্যাশবোর্ডে দেখা যাবে। আগের কাজ চালিয়ে যেতে একই চ্যাটে **আবার চালান** চাপুন। যাচাই থেমে গেলে **কাজের তালিকা → যাচাই করে চালান** বেছে নিন। আগের রেকর্ড যাচাইয়ের সময় মোট স্থির থাকবে। পূর্ণ গণনার পর শুধু নতুন অংশের জন্য **নতুন বার্তা গুনুন** বেছে নিন।
+## বাংলা নির্দেশিকা
 
-দ্রুত পরীক্ষার বিকল্পটি সেটিংসে আছে এবং শুরুতে বন্ধ। আপগ্রেডের আগে ব্যাকআপ নিন ও ট্রে থেকে অ্যাপ বন্ধ করুন। এটি পরীক্ষামূলক, স্বাক্ষরবিহীন Windows সংস্করণ। Messenger কোনো বার্তা দেখায়নি বা কোনো চিহ্ন রাখেনি এমন ক্ষেত্রে বাদ পড়া বার্তা শনাক্ত করা সম্ভব নাও হতে পারে।
+Windows x64-এ ইনস্টল বা আপগ্রেড করতে উপরের **Windows installer** নিন। পোর্টেবল সংস্করণের জন্য ZIP পুরোটা নতুন ফোল্ডারে খুলুন। ফাইলগুলো ডিজিটালি স্বাক্ষরবিহীন। ডাউনলোডের পর SHA-256 মিলিয়ে নিন।
+
+আপগ্রেডের আগে চলমান কাজ সেভ করুন। ব্যাকআপের সুবিধা থাকলে ব্যাকআপ নিয়ে ট্রে থেকে অ্যাপ বন্ধ করুন। আগের সেভ চালাতে একই চ্যাট বেছে **আবার চালান** অথবা **যাচাই করে চালান** চাপুন। যাচাইয়ের সময় চ্যাটের আগের অংশ আবার স্ক্রল হতে পারে। PIN বা লগইনের তথ্য শুধু Messenger-এ নিজে দিন।
+
+ভয়েস মেসেজ, শেয়ার, ছবি ও কল আলাদাভাবে দেখা যায়। একসঙ্গে পাঠানো কয়েকটি ছবির অ্যালবাম একটি মেসেজ হিসেবে গণনা হয়। সন্দেহ থাকলে অ্যাপ আংশিক ফল রাখে। যাচাই বাকি সংখ্যাটি মোটের সঙ্গে যোগ করবেন না। Messenger যে বার্তা কখনও দেখায়নি, তার কোনো চিহ্ন না থাকলে অ্যাপ সেটি শনাক্ত করতে পারবে না।
+
+[সম্পূর্ণ বাংলা নির্দেশিকা](https://github.com/arafatislam41/FirstChat-Desktop/blob/v1.0.0/README.bn.md)

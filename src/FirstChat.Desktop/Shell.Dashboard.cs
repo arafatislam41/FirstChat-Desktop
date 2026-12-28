@@ -147,7 +147,8 @@ public sealed partial class Shell
                     : L("Saved batches   ","সেভ করা ব্যাচ   ")+s.Batches.ToString("N0");
                 last.Text=L("Last save   ","শেষ সেভ   ")+(s.LastProgress==0?"—":DateTimeOffset.FromUnixTimeSeconds(s.LastProgress).ToLocalTime().ToString("g"));
                 date.Text=L("Oldest dated   ","প্রাচীনতম তারিখ   ")+Date(s.Oldest);
-                check.Text = L($"Recovered {s.Recovered:N0}   ·   Type corrections {s.Corrections:N0}   ·   Gap checks {s.Gaps:N0}",
+                check.Text = (s.LastReview is { } review ? ReviewLabel(review)+"\n" : "")+
+                    L($"Recovered {s.Recovered:N0}   ·   Type corrections {s.Corrections:N0}   ·   Gap checks {s.Gaps:N0}",
                     $"উদ্ধার {s.Recovered:N0}   ·   সংশোধন {s.Corrections:N0}   ·   ফাঁক যাচাই {s.Gaps:N0}")+
                     "\n"+L("Unknown senders are included. Pending checks are not added to the total.",
                     "অজানা প্রেরকের বার্তা মোটের অন্তর্ভুক্ত। যাচাই বাকি থাকলে তার জন্য আলাদা সংখ্যা যোগ হয় না।")+
@@ -169,6 +170,9 @@ public sealed partial class Shell
             };
             bar.Background = s?.Awaiting > 0 || s?.State is "STALLED" or "FAILED" ? Warning : Accent;
             title.Text = active ? vm.Paused ? vm.PauseAcknowledged ? L("Paused","বিরতি") : L("Pausing safely…","বিরতি নেওয়া হচ্ছে…") :
+                s?.History?.Reason==HistoryBlock.Offline ? L("Waiting for network","ইন্টারনেটের অপেক্ষা") :
+                s?.History?.Reason==HistoryBlock.Syncing ? L("Syncing history","বার্তা সিঙ্ক হচ্ছে") :
+                s?.History?.Reason==HistoryBlock.Loading ? L("Waiting for messages","বার্তা লোড হচ্ছে") :
                 s?.Review != null ? L("Verifying saved history","সেভ করা অংশ যাচাই চলছে") :
                 s?.Awaiting > 0 ? L("Checking missing rows","অসম্পূর্ণ বার্তা যাচাই চলছে") :
                 L("Counting messages","গণনা চলছে")
@@ -178,9 +182,11 @@ public sealed partial class Shell
             label.Text = source + "    /    " + (s?.Mode=="Import" ? L("Local","স্থানীয়") : Label(vm.Selected??""));
             reason.Text = active && vm.Paused && !vm.PauseAcknowledged ? L("Waiting for the current operation to finish.","চলতি ধাপ শেষ হওয়ার অপেক্ষা চলছে।")
                 : active ? message!.Text
+                : s is {State:"STALLED",History.Reason:not HistoryBlock.None} ? HistoryLabel(s.History.Reason)
                 : vm.Message is "WAITING_FOR_LOGIN" or "FAILED" || vm.Message.StartsWith("WAITING_FOR_LOGIN") ? message!.Text
                 : vm.UpdateStopped && s?.Id == vm.Last?.Id && s!=null ? L("Previous result preserved. Review the chat before retrying.","আগের ফল সংরক্ষিত আছে। পুনরায় চেষ্টা করার আগে চ্যাট মিলিয়ে নিন।")
                 : s is {State:"STALLED"} && vm.Last?.Id==s.Id && vm.Message.StartsWith("STALLED  ·  ") ? message!.Text
+                : s?.LastReview is { } previous ? ReviewLabel(previous)
                 : s?.Review!=null ? L("The saved total stays fixed until all prior records match.","আগের সব রেকর্ড না মেলা পর্যন্ত মোট স্থির থাকবে।")
                 : s?.Awaiting>0 ? L("A message is unresolved. Resume in the original chat to recheck it.","একটি বার্তা নিশ্চিত হয়নি। একই চ্যাটে আবার চালিয়ে যাচাই করুন।")
                 : resume ? L("Recheck the saved position before continuing.","আবার চালালে আগে সেভ করা অবস্থান মেলানো হবে।")

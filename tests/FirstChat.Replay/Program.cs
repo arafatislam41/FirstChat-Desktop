@@ -113,9 +113,9 @@ partial class Probe
         var w = new Window { ShowInTaskbar = false, ShowActivated = false, WindowState = WindowState.Minimized, Content = host.View };
         w.Show(); await host.Init(Path.Combine(Folder, "fixture")); await host.FixturePage(Diagnostics.Fixture(40)); w.Hide();
         var args = Environment.GetCommandLineArgs();
-        if (args.Contains("--regression") || args.Contains("--pairs"))
+        if (args.Contains("--regression") || args.Contains("--pairs") || args.Contains("--slow-history"))
         {
-            await GuardedReplay(host, store, args.Contains("--pairs"));
+            await GuardedReplay(host, store, args.Contains("--pairs"), args.Contains("--slow-history"));
             return;
         }
         foreach (bool adaptive in new[] { true, false })

@@ -6,12 +6,16 @@ import { parseTimestampEvidence } from '../core/date-evidence.js';
 const messageLabel =
   '[aria-label^="Enter, মেসেজ পাঠানো"],[aria-label^="Enter, Message sent "],[aria-label^="Message sent "],[aria-label^="মেসেজ পাঠানো"]';
 const selector = '[data-message-id],' + messageLabel;
+const ownMetadata = n => !n.closest('blockquote,[data-quoted-message],[aria-hidden=true],[role=separator]');
 function messageContainer(label, log) {
   if (label.hasAttribute('data-message-id')) return label;
+  const nested = [...label.querySelectorAll('[data-message-id]')].filter(n =>
+    !n.closest('blockquote,[data-quoted-message],[role=separator]'));
+  if (nested.length) return nested.length === 1 ? nested[0] : label;
   for (let p = label.parentElement; p && p !== log; p = p.parentElement) {
     if (p.hasAttribute('data-message-id')) return p;
-    if (p.querySelectorAll(messageLabel).length !== 1) break;
-    const ids = p.querySelectorAll('[data-message-id]');
+    if ([...p.querySelectorAll(messageLabel)].filter(ownMetadata).length !== 1) break;
+    const ids = [...p.querySelectorAll('[data-message-id]')].filter(ownMetadata);
     if (ids.length === 1) return ids[0];
     if (ids.length > 1) break;
   }
@@ -39,67 +43,55 @@ function mediaKind(node, labelled) {
 }
 // Collect evidence and rows in one synchronous read. A mounted slot without
 // a layout box is evidence of work left, never a counted message.
-export function readBatch(log, gaps = []) {
+export function readBatch(log, gaps = [], reverseBox = null) {
   const marker = '[role=progressbar],[aria-busy=true]';
-  const slots = [...log.querySelectorAll(selector + ',' + marker)].filter(n =>
-    !n.parentElement?.closest(selector) &&
-    !n.closest('blockquote,[data-quoted-message],[aria-hidden=true],[role=separator]'));
-  const rows = [], visibleIds = new Set(), pending = [];
-  for (const node of slots) {
-    const id = node.dataset.messageId;
-    const loading = node.matches(marker) || node.closest('[role=progressbar]');
-    if (loading || !node.getClientRects().length) {
-      if (id || (!loading && node.matches(messageLabel)) || (loading && node.getClientRects().length))
-        pending.push(node);
-      continue;
-    }
-    rows.push(node);
-    if (id) visibleIds.add(id);
-  }
-  if (pending.length) {
-    const ids = slots.map(n => n.dataset.messageId || null);
-    const seen = new Set();
-    let previous = null;
-    const next = new Array(ids.length);
-    for (let i = ids.length - 1, right = null; i >= 0; i--) {
-      next[i] = right;
-      if (ids[i]) right = ids[i];
-    }
-    const hidden = new Set(pending);
-    slots.forEach((node, i) => {
-      const id = ids[i];
-      if (hidden.has(node) && (id ? !visibleIds.has(id) && !seen.has(id) : previous && next[i])) {
-        gaps.push({left: previous, id, right: next[i]});
-        if (id) seen.add(id);
+  const excluded = 'blockquote,[data-quoted-message],[role=separator]';
+  const pairs = new Map(), slots = [];
+  for (const n of log.querySelectorAll(selector + ',' + marker)) {
+    if (n.closest(excluded) || n.parentElement?.closest('[data-message-id]')) continue;
+    if (!n.dataset.messageId && n.matches(messageLabel)) {
+      const bubble = messageContainer(n, log);
+      if (bubble !== n && !bubble.closest(excluded)) {
+        if (!n.closest('[aria-hidden=true]')) pairs.set(bubble, n);
+        continue;
       }
-      if (id && (!hidden.has(node) || !visibleIds.has(id))) previous = id;
-    });
+      if (n.querySelector('[data-message-id]') || n.parentElement?.closest(messageLabel)) continue;
+    } else if (!n.dataset.messageId && n.parentElement?.closest(marker)) continue;
+    slots.push(n);
   }
-  // Pair accessibility controls only with their own bubble. An adjacent
-  // unlabelled photo or shared post is still a separate message.
-  const pairs = new Map();
-  const mounted = new Set(rows);
-  for (const row of rows) {
-    if (!row.matches?.(messageLabel)) continue;
-    const bubble = messageContainer(row, log);
-    if (bubble !== row && mounted.has(bubble)) pairs.set(bubble, row);
+  // column-reverse reorders direct flex children, not rows inside a single wrapper.
+  if (reverseBox && slots.every(n => reverseBox.contains(n))) {
+    const groups = new Map();
+    for (const node of slots) {
+      let root = node;
+      while (root.parentElement && root.parentElement !== reverseBox) root = root.parentElement;
+      if (!groups.has(root)) groups.set(root, []);
+      groups.get(root).push(node);
+    }
+    slots.splice(0, slots.length, ...[...groups.values()].reverse().flat());
   }
-  const paired = new Set(pairs.values());
-  return rows
-    .filter((n) => !paired.has(n))
-    .map((node) => {
+  const visibleIds = new Set(), pending = new Set(), rows = [];
+  for (const node of slots) {
+      const id = node.dataset.messageId;
+      const loading = node.matches(marker) || node.closest('[role=progressbar]');
+      const mounted = node.getClientRects().length && !node.closest('[aria-hidden=true]');
+      if (loading || !mounted) {
+        if (id || (!loading && node.matches(messageLabel)) || (loading && mounted)) pending.add(node);
+        continue;
+      }
+      // A reply and its quote can each have a timestamp and an author.
+      // Missing metadata on the reply must stay unknown.
+      const own = selector => [...node.querySelectorAll(selector)].filter(ownMetadata);
       const labelled =
         pairs.get(node) ||
-        (node.matches?.(messageLabel) ? node : node.querySelector(messageLabel) || node);
+        (node.matches?.(messageLabel) ? node : own(messageLabel)[0] || node);
       const label = labelled.getAttribute('aria-label') || '';
       const sender =
         node.getAttribute('data-sender') ||
         label.match(/^(?:Enter,\s*)?Message sent [^\n]*? by ([^:\n]{1,100})(?::|$)/i)?.[1]?.trim() || label.match(/(?:প্রেরক|পাঠিয়েছেন|পাঠিয়েছেন)\s+([^:\n]{1,100})(?::|$)/u)?.[1]?.trim();
-      const time = node.querySelector('time[datetime]')?.dateTime || label.split(/ by /i, 1)[0];
+      const time = own('time[datetime]')[0]?.dateTime || label.split(/ by /i, 1)[0];
       const timestamp = parseTimestampEvidence(time)?.timestamp;
       // Restrict every attachment check to the current bubble, including links.
-      const own = selector => [...node.querySelectorAll(selector)].filter(
-        n => !n.closest('blockquote,[data-quoted-message],[aria-hidden=true]'));
       const photos = own('img[alt="Photo" i],img[alt="ছবি"],img[alt^="May be an image" i],a[href*="/photo"] img');
       const photoItems = new Set(photos.map(img => img.closest('a[href*="/photo"]') || img));
       const links = [
@@ -118,10 +110,9 @@ export function readBatch(log, gaps = []) {
       );
       const type = mediaKind(node, labelled) ||
         (own('a[download]').length ? 'file' : reel ? 'reel' : links.some(h=>/\/posts\//.test(h)) ? 'post' :
-         link ? 'link' : own('video').length ? 'video' :
-         own('audio').length ? 'audio' : own('img[alt="Sticker"]').length ? 'sticker' :
-         photos.length ? 'photo' : 'text');
-      return {
+         own('video').length ? 'video' : own('audio').length ? 'audio' :
+         own('img[alt="Sticker"]').length ? 'sticker' : photos.length ? 'photo' : link ? 'link' : 'text');
+      const record = {
         photoCount: type === 'photo' ? photoItems.size : 0,
         id: node.getAttribute('data-message-id') || undefined,
         sender:
@@ -143,5 +134,34 @@ export function readBatch(log, gaps = []) {
         }[type],
         content: node.innerText || label.match(/ by [^:\n]+:\s*([\s\S]*)/i)?.[1] || undefined,
       };
+      // A shell with an ID may still hydrate. Never turn it into a system event.
+      if (id && !record.content?.trim() && !record.hint && /^(text|unknown)$/.test(type)) {
+        pending.add(node);
+        continue;
+      }
+      rows.push(record);
+      if (id) visibleIds.add(id);
+  }
+  if (pending.size) {
+    const seen = new Set();
+    const ids = slots.map(node => {
+      const id = node.dataset.messageId;
+      if (!id || (pending.has(node) && (visibleIds.has(id) || seen.has(id)))) return null;
+      seen.add(id);
+      return id;
     });
+    let right = null, left = null;
+    const next = new Array(ids.length);
+    for (let i = ids.length - 1; i >= 0; i--) {
+      next[i] = right;
+      if (ids[i]) right = ids[i];
+    }
+    slots.forEach((node, i) => {
+      const id = ids[i];
+      if (pending.has(node) && (id || (!node.dataset.messageId && left && next[i])))
+        gaps.push({left, id, right: next[i]});
+      if (id) left = id;
+    });
+  }
+  return rows;
 }

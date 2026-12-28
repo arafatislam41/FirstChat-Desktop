@@ -5,8 +5,16 @@ namespace FirstChat;
 
 public record ReleaseInfo(string Tag, string Page, string Notes, Uri Url, string Digest, long Size)
 {
-    static readonly HttpClient web = new() { Timeout = TimeSpan.FromMinutes(10), DefaultRequestHeaders = { { "User-Agent", "FirstChat-Desktop/1.0.0-beta.5" } } };
+    static readonly HttpClient web = new() { Timeout = TimeSpan.FromMinutes(10), DefaultRequestHeaders = { { "User-Agent", "FirstChat-Desktop/1.0.0" } } };
     const string Repo = "arafatislam41/FirstChat-Desktop";
+    internal static bool IsUpgrade(string tag,bool includeBeta)
+    {
+        var match=Regex.Match(tag,@"^v(\d+\.\d+\.\d+)(?:-beta\.(\d+))?$");
+        if(!match.Success || !includeBeta && match.Groups[2].Success ||
+            !Version.TryParse(match.Groups[1].Value,out var candidate)) return false;
+        var current=typeof(ReleaseInfo).Assembly.GetName().Version!;
+        return candidate>new Version(current.Major,current.Minor,current.Build);
+    }
     public static async Task<ReleaseInfo?> Check(bool beta)
     {
         using var data = JsonDocument.Parse(await web.GetStringAsync($"https://api.github.com/repos/{Repo}/releases"));
@@ -14,9 +22,7 @@ public record ReleaseInfo(string Tag, string Page, string Notes, Uri Url, string
         {
             if (r.GetProperty("draft").GetBoolean() || (!beta && r.GetProperty("prerelease").GetBoolean())) continue;
             var tag = r.GetProperty("tag_name").GetString()!;
-            var m = Regex.Match(tag, @"^v(\d+\.\d+\.\d+)(?:-beta\.(\d+))?$");
-            if (!m.Success || !Version.TryParse(m.Groups[1].Value, out var version) || version < new Version(1, 0, 0)) continue;
-            if (m.Groups[2].Success && (!beta || version == new Version(1, 0, 0) && int.Parse(m.Groups[2].Value) <= 5)) continue;
+            if (!IsUpgrade(tag,beta)) continue;
             string name = $"FirstChat-Desktop-Setup-{tag}-x64.exe";
             foreach (var asset in r.GetProperty("assets").EnumerateArray())
             {

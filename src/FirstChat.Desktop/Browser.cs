@@ -1,7 +1,7 @@
 using System.Reflection;
 namespace FirstChat;
 
-public sealed class Browser : IConversationAdapter, IPositionHint, IDisposable
+public sealed class Browser : IConversationAdapter, IPositionHint, IHistoryGuard, IDisposable
 {
     public readonly BrowserSurface View = new();
     readonly bool test;
@@ -11,6 +11,7 @@ public sealed class Browser : IConversationAdapter, IPositionHint, IDisposable
     bool failed;
     int unresponsive, reloads;
     long navigation;
+    long observedNavigation=-1;
     public bool NeedsRestart => failed;
     public bool LogText;
     readonly string reader = "__fcRead" + Guid.NewGuid().ToString("N");
@@ -86,12 +87,12 @@ public sealed class Browser : IConversationAdapter, IPositionHint, IDisposable
         string args = JsonSerializer.Serialize(command, json);
         string raw = "null";
         if (installed == thread)
-            raw = await View.ExecuteScriptAsync($"globalThis.{reader}?.({args})").WaitAsync(TimeSpan.FromSeconds(20), ct);
-        if (raw == "null" && generation == navigation && Current == thread)
+            raw = await View.ExecuteScriptAsync($"globalThis.{reader} ? globalThis.{reader}.run({args}) : 'missing'").WaitAsync(TimeSpan.FromSeconds(20), ct);
+        if ((installed != thread || raw == "\"missing\"") && generation == navigation && Current == thread)
         {
-            var expression = "(()=>{" + script + "\n globalThis." + reader + "=FC.run; return FC.run(" + args + ")})()";
+            var expression = "(()=>{globalThis."+reader+"?.dispose?.();"+ script + "\n globalThis." + reader + "=FC; return FC.run(" + args + ")})()";
             raw = await View.ExecuteScriptAsync(expression).WaitAsync(TimeSpan.FromSeconds(20), ct);
-            installed = generation != navigation || raw == "null" ? null : thread;
+            installed = generation != navigation ? null : thread;
         }
         if (generation != navigation || Current != thread || raw.Length > 8000000 || raw == "null") throw new CoverageException("Conversation unavailable");
         unresponsive = 0;
@@ -99,10 +100,18 @@ public sealed class Browser : IConversationAdapter, IPositionHint, IDisposable
     }).Task.Unwrap();
     public async Task<Frame> ObserveAsync(string thread, CancellationToken ct)
     {
+        long generation=Interlocked.Read(ref navigation);
         var f = await Eval<Frame>(thread, new { thread, action = "observe", logText = LogText }, ct) ?? throw new CoverageException("Missing frame");
         if (f.Route != thread || f.Rows == null || f.Rows.Length > 25000) throw new CoverageException("Invalid batch");
         foreach (var item in f.Rows) item.Validate();
+        observedNavigation=generation;
         return f;
+    }
+    public async Task<HistoryBlock> CheckHistoryAsync(string thread,CancellationToken ct)
+    {
+        if(observedNavigation!=Interlocked.Read(ref navigation)) return HistoryBlock.Changed;
+        var state=await Eval<HistoryBlock>(thread,new { thread,action="guard" },ct);
+        return observedNavigation==Interlocked.Read(ref navigation) ? state : HistoryBlock.Changed;
     }
     public Task<bool> Restore(string route, double position, double height, CancellationToken ct) =>
         Eval<bool>(route, new { thread = route, action = "restore", position, height }, ct);

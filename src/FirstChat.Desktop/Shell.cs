@@ -85,7 +85,7 @@ public sealed partial class Shell : Window
         page = index; dark = SystemParameters.HighContrast ? SystemColors.WindowColor.R < 120 : opt.Theme == 2 || opt.Theme == 0 && Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is int v && v == 0;
         Background = layout.Background = Bg; layout.Children.Clear(); layout.ColumnDefinitions.Clear(); layout.ColumnDefinitions.Add(new() { Width = new GridLength(224) }); layout.ColumnDefinitions.Add(new());
         var nav = new StackPanel { Margin = new(13, 20, 13, 18) };
-        var brand = Row(new Image { Source = new BitmapImage(new Uri("pack://application:,,,/Brand.png")), Width = 40, Height = 40, Margin = new(4, 1, 10, 0) }, Stack(T("FirstChat", 20, Brushes.White, true), T("DESKTOP   /   BETA 5", 10, Ink("#87D9D2"), true)));
+        var brand = Row(new Image { Source = new BitmapImage(new Uri("pack://application:,,,/Brand.png")), Width = 40, Height = 40, Margin = new(4, 1, 10, 0) }, Stack(T("FirstChat", 20, Brushes.White, true), T("DESKTOP   /   v1.0.0", 10, Ink("#87D9D2"), true)));
         brand.Margin = new(3, 0, 0, 16); nav.Children.Add(brand);
         for (int i = 0; i < titles.Length; i++)
         {
@@ -179,6 +179,7 @@ public sealed partial class Shell : Window
         "LOADING_HISTORY" => L("Reading history", "ইতিহাস পড়া হচ্ছে"),
         "PROCESSING_MESSAGES" => L("Saving messages", "বার্তা সংরক্ষণ চলছে"),
         "WAITING_FOR_NETWORK" => L("Waiting for network", "ইন্টারনেটের অপেক্ষা"),
+        "WAITING_FOR_LOGIN" => L("Sign in to Messenger", "মেসেঞ্জারে লগ ইন করুন"),
         "WAITING_FOR_CONVERSATION" => L("Open the original conversation", "আগের চ্যাট খুলুন"),
         "FAILED" => L("Interrupted", "কাজটি ব্যাহত হয়েছে"),
         "Not opened" => L("Browser closed","ব্রাউজার বন্ধ"),
@@ -200,11 +201,19 @@ public sealed partial class Shell : Window
             "Could not validate the saved range. Retry in the original chat." => L(parts[1],"আগের অংশ মেলেনি। একই চ্যাটে আবার যাচাই করুন।"),
             "Some saved messages are unavailable. The original total was preserved." => L(parts[1],"কয়েকটি সেভ করা বার্তা পাওয়া যায়নি। মোট অপরিবর্তিত আছে।"),
             "An unexpected ID disappeared. Verify again before continuing." => L(parts[1],"অপরিচিত একটি আইডি আর দেখা যাচ্ছে না। আবার যাচাই করুন।"),
-            "Extra message needs more evidence. Recheck this scan." => L(parts[1],"অতিরিক্ত বার্তাটি নিশ্চিত হয়নি। আবার যাচাই করুন।"),
+            "Message or media needs more evidence. Recheck this scan." => L(parts[1],"বার্তা বা মিডিয়ার তথ্য নিশ্চিত হয়নি। আবার যাচাই করুন।"),
             "Sender or event changed. Keep this result and recount separately." => L(parts[1],"প্রেরক বা ঘটনার ধরন বদলেছে। আগের ফল রেখে আলাদা গণনা করুন।"),
-            "Saved message order changed. Keep this result and recount separately." => L(parts[1],"বার্তার ক্রম বদলে গেছে। আগের ফল রেখে আলাদা গণনা করুন।"),
+            "Saved order could not be proven. Keep this result and recount separately." => L(parts[1],"বার্তার ক্রম নিশ্চিত হয়নি। আগের ফল রেখে আলাদা গণনা করুন।"),
+            "Message evidence conflicts. The original total was preserved." => L(parts[1],"বার্তার তথ্য মিলছে না। আগের মোট অপরিবর্তিত আছে।"),
             "Saved history differs. Retry this scan or run a separate recount." => L(parts[1],"আগের সব রেকর্ড মেলেনি। আবার যাচাই করুন অথবা আলাদা গণনা শুরু করুন।"),
             "Waiting for missing message rows" => L(parts[1],"অসম্পূর্ণ বার্তা লোড হওয়ার অপেক্ষা চলছে"),
+            "Restore history in Messenger, then resume this scan." => HistoryLabel(HistoryBlock.Restore),
+            "Sign in to Messenger, then reopen the original chat." => HistoryLabel(HistoryBlock.Login),
+            "History unavailable. Verify access in Messenger." => HistoryLabel(HistoryBlock.Unavailable),
+            "Connection lost. Count held until reconnected." => L(parts[1],"ইন্টারনেট ফিরলে একই চ্যাট যাচাই করে গণনা চলবে।"),
+            "Waiting for Messenger to sync history." => L(parts[1],"মেসেঞ্জারে বার্তা সিঙ্ক হচ্ছে। গণনা আপাতত স্থির আছে।"),
+            "Page changed. Reopen the original chat and resume." => HistoryLabel(HistoryBlock.Changed),
+            "Rechecking the oldest loaded messages." => L(parts[1],"আরও পুরোনো বার্তা আসছে কি না যাচাই চলছে।"),
             "Message still loading. Resume this scan." => L(parts[1],"একটি বার্তা লোড হয়নি। একই কাজ আবার চালান।"),
             "Reading older history" => L(parts[1],"পুরোনো বার্তা খোঁজা হচ্ছে"),
             "Saving overlapping batch" or "Saved overlapping batch" => L(parts[1],"আগের বার্তা মিলিয়ে সেভ হয়েছে"),
@@ -221,6 +230,34 @@ public sealed partial class Shell : Window
 
     string PendingLabel(Checkpoint s) => s.State=="STALLED" && s.Awaiting==0
         ? L("review","পুনরায় যাচাই") : s.Awaiting.ToString("N0");
+    string HistoryLabel(HistoryBlock reason) => reason switch
+    {
+        HistoryBlock.Restore => L("Restore or sync history in Messenger, then resume here.","মেসেঞ্জারে ইতিহাস ফিরিয়ে আনুন বা সিঙ্ক করুন। তারপর এখানে আবার চালান।"),
+        HistoryBlock.Login => L("Sign in to Messenger, then reopen the original chat.","মেসেঞ্জারে লগ ইন করে আগের চ্যাট খুলুন।"),
+        HistoryBlock.Offline => L("Reconnect and resume the saved scan.","ইন্টারনেট ফিরলে সংরক্ষিত গণনা আবার চালান।"),
+        HistoryBlock.Unavailable => L("History unavailable. Verify access in Messenger.","ইতিহাস পাওয়া যায়নি। মেসেঞ্জারে আগের বার্তা দেখা যায় কি না যাচাই করুন।"),
+        HistoryBlock.Syncing => L("Resume when Messenger finishes syncing.","মেসেঞ্জারের সিঙ্ক শেষ হলে আবার চালান।"),
+        HistoryBlock.Call => L("Resume after the call ends.","কল শেষ হলে আবার চালান।"),
+        HistoryBlock.Changed => L("Page changed. Reopen the original chat and resume.","পৃষ্ঠা বদলেছে। আগের চ্যাট খুলে আবার চালান।"),
+        _ => L("Messages still loading. Resume to verify.","বার্তা লোড শেষ হয়নি। আবার চালিয়ে যাচাই করুন।")
+    };
+    string ReviewLabel(ReviewSummary r)
+    {
+        string status = r.Reason switch
+        {
+            ReviewStop.Missing => L($"Not seen {r.Missing:N0}",$"দেখা যায়নি {r.Missing:N0}"),
+            ReviewStop.Order => L("Order uncertain","ক্রম অনিশ্চিত"),
+            ReviewStop.Sender => L("Sender or event changed","প্রেরক বা ঘটনার ধরন বদলেছে"),
+            ReviewStop.Conflict => L("Conflicting evidence","তথ্যে গরমিল"),
+            ReviewStop.Unconfirmed => L("Needs confirmation","নিশ্চিত হয়নি"),
+            ReviewStop.Disappeared => L("Extra ID disappeared","অতিরিক্ত আইডি আর দেখা যায়নি"),
+            ReviewStop.Loading => L("Incomplete rows","অসম্পূর্ণ রেকর্ড"),
+            ReviewStop.Overlap => L("Overlap lost","আগের অংশের সঙ্গে মিল পাওয়া যায়নি"),
+            _ => L("Review incomplete","যাচাই অসম্পূর্ণ")
+        };
+        return L($"Saved records matched {r.Matched:N0}/{r.Expected:N0}",$"সেভ করা রেকর্ড মিলেছে {r.Matched:N0}/{r.Expected:N0}")+
+            "   ·   "+status+"   ·   "+L($"Extra IDs on hold {r.Extra:N0}",$"অতিরিক্ত আইডি যাচাই বাকি {r.Extra:N0}");
+    }
     void Update()
     {
         if (message == null) return;
@@ -233,6 +270,9 @@ public sealed partial class Shell : Window
             Fill(figures,current);
             if (!vm.Running && vm.Message=="Ready" && current is {State:"STALLED"})
                 message.Text = StateLabel(current.State);
+            if(!vm.Running && current is { State:"STALLED", History.Reason:not HistoryBlock.None } &&
+                (vm.Message=="Ready" || vm.Last?.Id==current.Id && vm.Message.StartsWith("STALLED")))
+                message.Text=HistoryLabel(current.History.Reason);
         }
         if (taskInfo != null && TaskSession is { } s)
         {
@@ -245,6 +285,9 @@ public sealed partial class Shell : Window
                     $"{L("Voice notes", "ভয়েস নোট")} {s.Voices}    •    {L("Calls", "কল")} {s.Calls}    •    {L("Shared messages", "শেয়ার করা বার্তা")} {s.Shares}    •    {L("Photo items", "ছবির সংখ্যা")} {s.Photos}\n" +
                     $"{L("Late IDs recovered", "ফিরে পাওয়া")} {s.Recovered}    •    {L("Type corrections", "ধরন সংশোধন")} {s.Corrections}    •    {L("Gap checks", "ফাঁক যাচাই")} {s.Gaps}    •    {L("Restarts", "পুনরায় খোঁজা")} {s.Restarts}\n" +
                     $"{L("Saved batches", "সংরক্ষিত ব্যাচ")} {s.Batches}    •    {L("Repeated IDs", "পুনরাবৃত্তি")} {s.SeenAgain+s.Duplicates}    •    {L("Text log entries","লেখার লগ")} {s.Logged}" +
+                    (s.History is {Retries:>0} load ? "\n"+L($"Load retries {load.Retries:N0}   ·   Waited {load.WaitMs/1000d:N1} s",
+                        $"লোডের চেষ্টা {load.Retries:N0}   ·   অপেক্ষা {load.WaitMs/1000d:N1} সেকেন্ড") : "")+
+                    (s.LastReview is { } review ? "\n"+ReviewLabel(review) : "")+
                     (s.Review!=null || s.State=="STALLED" && s.Awaiting==0
                         ? L("\nSaved total held. Recheck the original history before adding messages.","\nআগের মোট স্থির আছে। নতুন বার্তা যোগের আগে সেভ করা অংশ আবার যাচাই হবে।")
                         : s.Awaiting>0 ? L("\nAn incomplete row must be checked in the original conversation.","\nঅসম্পূর্ণ বার্তাটি একই চ্যাটে আবার যাচাই করতে হবে।") : "");

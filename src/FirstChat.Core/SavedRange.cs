@@ -2,26 +2,92 @@ namespace FirstChat;
 
 // Compare the closed interval [oldest saved ID, original cutoff]. Never use
 // scroll coordinates, elapsed time or a second running count as evidence.
-internal sealed class SavedRange(IConversationAdapter source, Store original, Checkpoint saved, ScanControl control)
+internal sealed class SavedRange(IConversationAdapter source, Store original, Checkpoint saved, ScanControl control, HistoryLoading history)
 {
-    internal sealed record Result(Item[] Additions, string[] Edge, string[] Tip);
+    internal sealed record Result(Item[] Additions, string[] Edge, string[] Tip, Item[] Corrections, string[]? Order);
     sealed record Claim(string Right, Item[] Items, string Signature, int Reads);
-    readonly Dictionary<string,(int Role,string Who,bool Event)> expected = original.SavedIdentities(saved.Id);
+    sealed record Witness(string? Left, string? Right, int Role, string? Sender, string Kind, int Photos);
+    readonly Dictionary<string,Witness> witnesses = new();
+    readonly Dictionary<(string Left,string Right),int> links = new();
+    readonly Dictionary<string,(Item Row,int Reads)> candidates = new();
+    readonly Dictionary<string,(Item Row,int Reads)> corrections = new();
+    readonly HashSet<string> pending = new(saved.Pending ?? []);
+    readonly Dictionary<string,Item> pendingRows = new();
+    readonly HashSet<string> earlier = new(), later = new();
+    readonly HashSet<string> durable = new(saved.Review ?? []);
+    readonly Dictionary<string,(int Role,string Who,bool Event,string Kind,int Photos)> expected = original.SavedIdentities(saved.Id);
+    internal RenderGap[]? Outstanding { get; private set; } = saved.Rendering;
+    bool InteriorKey(string key) => expected.ContainsKey(key) || durable.Contains(key) || pending.Contains(key);
+    bool InsideHistory(RenderGap gap) => gap.Left!=null && gap.Right!=null &&
+        InteriorKey(gap.Left) && InteriorKey(gap.Right);
+    // Propagate membership from each side independently. Adjacent slots may
+    // name one another even though neither has mounted. Their order in the
+    // input array is immaterial. The final proof still checks every tuple.
+    void PreserveNeighbours(RenderGap[] slots,string[] keys)
+    {
+        if(slots.Length>256) throw new CoverageException("Too many loading slots");
+        int low=Array.IndexOf(keys,oldest), high=Array.IndexOf(keys,newest);
+        int first=Array.FindIndex(keys,InteriorKey), last=Array.FindLastIndex(keys,InteriorKey);
+        bool walking=high>=0 || next.Count>0 && keys.Any(k=>next.ContainsKey(k) || witnesses.ContainsKey(k));
+        if(first<0 && !walking) return;
+        int start=low>=0?low:walking?0:first, end=high>=0?high:walking?keys.Length-1:last;
+        if(start<0 || end<start) return;
+        var left=new HashSet<string>();
+        var right=new HashSet<string>();
+        for(int i=start;i<=end;i++)
+        {
+            if(earlier.Contains(keys[i]) || later.Contains(keys[i])) continue;
+            if(keys[i]!=newest) left.Add(keys[i]);
+            if(keys[i]!=oldest) right.Add(keys[i]);
+        }
+        bool changed;
+        do
+        {
+            changed=false;
+            foreach(var slot in slots)
+            {
+                if(slot.Id==null || slot.Left==null || slot.Right==null) continue;
+                if(left.Contains(slot.Left)) changed|=left.Add(slot.Id);
+                if(right.Contains(slot.Right)) changed|=right.Add(slot.Id);
+            }
+        } while(changed);
+        foreach(var gap in slots)
+        {
+            if(gap.Left==null || gap.Right==null || !left.Contains(gap.Left) || !right.Contains(gap.Right)) continue;
+            foreach(string key in new[]{gap.Left,gap.Right})
+                if(!expected.ContainsKey(key) && durable.Add(key)) required.Add(key);
+        }
+        if(required.Count>2048) throw new CoverageException("Too many unverified neighbours");
+    }
     readonly HashSet<string> required = new(saved.Review ?? []);
     readonly Dictionary<string,Claim> claims = new();
     readonly Dictionary<string,HashSet<string>> next = new();
     readonly string oldest = saved.Previous[0], newest = saved.Latest[^1];
-    public string Failure { get; private set; } = "Saved history differs. Retry this scan or run a separate recount.";
-    Result? Stop(string reason)
+    bool conflict;
+    public ReviewSummary Summary => new(next.Count,expected.Count,required.Count,reason);
+    ReviewStop reason=ReviewStop.Interrupted;
+    Result? Stop(ReviewStop why)
     {
-        Failure=reason;
+        reason=why;
         return null;
     }
+    public static string Describe(ReviewStop why) => why switch
+    {
+        ReviewStop.Missing => "Some saved messages are unavailable. The original total was preserved.",
+        ReviewStop.Order => "Saved order could not be proven. Keep this result and recount separately.",
+        ReviewStop.Conflict => "Message evidence conflicts. The original total was preserved.",
+        ReviewStop.Sender => "Sender or event changed. Keep this result and recount separately.",
+        ReviewStop.Unconfirmed => "Message or media needs more evidence. Recheck this scan.",
+        ReviewStop.Disappeared => "An unexpected ID disappeared. Verify again before continuing.",
+        ReviewStop.Loading => "Message still loading. Resume this scan.",
+        ReviewStop.Overlap => "Could not validate the saved range. Retry in the original chat.",
+        _ => "Saved history differs. Retry this scan or run a separate recount."
+    };
     bool Matches(Item row)
     {
         if (!expected.TryGetValue(row.Key,out var prior)) return true;
         string who = row.Role switch { 0 => "unknown", 1 => "self", _ => row.Sender! };
-        return prior == (row.Role, Token.Hash((saved.ParticipantScope ?? saved.Id)+":"+who), row.Event);
+        return (prior.Role,prior.Who,prior.Event) == (row.Role, Token.Hash((saved.ParticipantScope ?? saved.Id)+":"+who), row.Event);
     }
 
     // Virtualized windows sometimes lose the first row but still share a
@@ -55,71 +121,265 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
         return rank;
     }
 
+    // A run of extras may be wider than the viewport. Join clipped views
+    // only along a single chain with both directions and every edge repeated.
+    // A simultaneous view of the endpoints with no extras contradicts it.
+    bool JoinClippedViews()
+    {
+        var covered=claims.Values.SelectMany(c=>c.Items.Select(item=>item.Key)).ToHashSet();
+        foreach(var id in required)
+        {
+            if(covered.Contains(id)) continue;
+            string left=id,right=id;
+            var visited=new HashSet<string>();
+            while(!expected.ContainsKey(left))
+            {
+                if(!visited.Add(left) || !witnesses.TryGetValue(left,out var probe) || probe.Left==null) return false;
+                right=left;
+                left=probe.Left;
+            }
+            if(claims.ContainsKey(left) || !next.ContainsKey(left)) return false;
+            var cluster=new List<Item>();
+            string cursor=left;
+            while(!expected.ContainsKey(right))
+            {
+                if(!covered.Add(right) || !witnesses.TryGetValue(right,out var witness) ||
+                    witness.Left!=cursor || witness.Right==null ||
+                    links.GetValueOrDefault((cursor,right))<2 ||
+                    !candidates.TryGetValue(right,out var candidate) || candidate.Reads<2) return false;
+                cluster.Add(candidate.Row);
+                cursor=right;
+                right=witness.Right;
+            }
+            if(!covered.Contains(id) || !next.ContainsKey(right) || next[left].Contains(right) ||
+                links.GetValueOrDefault((cursor,right))<2) return false;
+            claims.Add(left,new(right,cluster.ToArray(),"",2));
+            next[left].Add(right);
+        }
+        return true;
+    }
+
     Result? Confirm()
     {
         if(next.Count!=expected.Count)
-            return Stop("Some saved messages are unavailable. The original total was preserved.");
+            return Stop(ReviewStop.Missing);
+        if(!JoinClippedViews()) return Stop(ReviewStop.Disappeared);
         var rank=UniqueOrder();
-        if(rank==null)
-            return Stop("Saved message order changed. Keep this result and recount separately.");
+        if(rank==null || !original.OrderMatches(saved,rank,out bool complete))
+            return Stop(ReviewStop.Order);
         var additions=new Dictionary<string,Item>();
         foreach(var (left,claim) in claims)
         {
             if(claim.Reads<2 || rank[claim.Right]!=rank[left]+1)
-                return Stop("Extra message needs more evidence. Recheck this scan.");
+                return Stop(ReviewStop.Unconfirmed);
             foreach(var row in claim.Items)
-                if(row.Role==0 || !additions.TryAdd(row.Key,row))
-                    return Stop("Extra message needs more evidence. Recheck this scan.");
+            {
+                var observed=witnesses[row.Key];
+                if(observed.Kind!=row.Kind || observed.Photos>row.PhotoCount)
+                    return Stop(ReviewStop.Conflict);
+                if(!additions.TryAdd(row.Key,row))
+                    return Stop(ReviewStop.Unconfirmed);
+            }
         }
         if(!required.SetEquals(additions.Keys))
-            return Stop("An unexpected ID disappeared. Verify again before continuing.");
+            return Stop(ReviewStop.Disappeared);
 
-        string[]? Extend(string[] window)
+        if(corrections.Values.Any(value=>value.Reads<3))
+            return Stop(ReviewStop.Unconfirmed);
+        // Legacy tip snapshots may predate a recovery in an overlapping
+        // window. Use only the unique, fully validated order to fill holes.
+        var ordered=new string[rank.Count];
+        foreach(var (key,position) in rank) ordered[position]=key;
+        string[] Extend(string[] window)
         {
             var result=new List<string>();
-            for(int i=0;i<window.Length;i++)
+            int end=rank[window[^1]];
+            for(int i=rank[window[0]];i<=end;i++)
             {
-                string key=window[i];
+                string key=ordered[i];
                 result.Add(key);
-                if(i==window.Length-1) break;
-                if(rank[window[i+1]]!=rank[key]+1) return null;
-                if(claims.TryGetValue(key,out var claim))
+                if(i<end && claims.TryGetValue(key,out var claim))
                     result.AddRange(claim.Items.Select(x=>x.Key));
             }
             return result.ToArray();
         }
-        var edge=Extend(saved.Previous);
-        var tip=Extend(saved.Latest);
-        return edge==null || tip==null ? null : new(additions.Values.ToArray(),edge,tip);
+        if(saved.Pending is {Length:>0} window)
+        {
+            // Stitch a smaller viewport only after proving the full order.
+            // The original sender, event and minimum media evidence still apply.
+            // A second confirmed late message can split a pair. Only the
+            // verified additions may intervene, never another original ID.
+            if(additions.Count==0 || !rank.TryGetValue(window[0],out int first) ||
+                !rank.TryGetValue(window[^1],out int last) || first>=last)
+                return Stop(ReviewStop.Conflict);
+            var span=Extend(window);
+            int matched=0;
+            foreach(string key in span)
+            {
+                if(matched<window.Length && key==window[matched]) matched++;
+                else if(!additions.ContainsKey(key) || pending.Contains(key))
+                    return Stop(ReviewStop.Conflict);
+            }
+            if(matched!=window.Length ||
+                !window.All(pendingRows.ContainsKey) ||
+                !Counter.Compatible(saved,window.Select(key=>pendingRows[key]).ToArray()))
+                return Stop(ReviewStop.Conflict);
+        }
+        if(Outstanding?.Any(InsideHistory)==true)
+        {
+            // Both sightings must be between the same saved neighbours,
+            // even if they were seen on different pages or before a restart.
+            var proven=Extend([oldest,newest]);
+            if(Outstanding.Any(g=>InsideHistory(g) && g.Locate(proven)<0))
+                return Stop(ReviewStop.Loading);
+            var remaining=Outstanding.Where(g=>!InsideHistory(g)).ToArray();
+            Outstanding=remaining.Length==0 ? null : remaining;
+        }
+        string[]? OrderToSave()
+        {
+            if(additions.Count==0) return null;
+            // A legacy/partial chain needs a complete baseline once. When all
+            // original pairs are already proven, only split pairs need writing.
+            if(!complete) return Extend([oldest,newest]);
+            var delta=new List<string>();
+            foreach(var (left,claim) in claims.OrderBy(c=>rank[c.Key]))
+            {
+                if(delta.Count==0 || delta[^1]!=left) delta.Add(left);
+                delta.AddRange(claim.Items.Select(row=>row.Key));
+                delta.Add(claim.Right);
+            }
+            return delta.ToArray();
+        }
+        return new(additions.Values.ToArray(),Extend(saved.Previous),Extend(saved.Latest),
+            corrections.Values.Select(value=>value.Row).ToArray(),OrderToSave());
+    }
+
+    // Corrections are staged until the whole range passes. A preview cannot
+    // downgrade an already verified player or shrink an album.
+    bool CheckMedia(Item row)
+    {
+        var prior=expected[row.Key];
+        if(prior.Event)
+        {
+            if(prior.Kind!=row.Kind) conflict=true;
+            return false;
+        }
+        bool pending=corrections.TryGetValue(row.Key,out var change);
+        var kind=pending ? change.Row.Kind : prior.Kind;
+        int photos=pending ? change.Row.PhotoCount : prior.Photos;
+        if(kind==row.Kind && !(kind=="photo" && saved.Protocol>=5 && row.PhotoCount>photos))
+        {
+            if(!pending || change.Reads>=3) return false;
+            if(kind=="photo" && row.PhotoCount<photos) return true;
+            corrections[row.Key]=(change.Row,change.Reads+1);
+            return change.Reads+1<3;
+        }
+        if(kind!=row.Kind && !MessageIdentityEngine.Promotion(kind,row.Kind))
+        {
+            if(!MessageIdentityEngine.Promotion(row.Kind,kind)) conflict=true;
+            return pending && change.Reads<3;
+        }
+        if(row.Role==0) { conflict=true; return false; }
+        corrections[row.Key]=(row,1);
+        return true;
     }
 
     bool Observe(Item[] rows, string[] keys)
     {
         bool repeat=false;
-        int left=-1;
+        int left=-1, last=Array.FindLastIndex(keys,expected.ContainsKey);
+        // A new neighbour may split a known pair. The old neighbour must
+        // still be visible on the same side, otherwise the move is ambiguous.
+        bool Moved(string? prior,string? current,int position,bool before)
+        {
+            if(prior==null || current==null || prior==current) return false;
+            int old=Array.IndexOf(keys,prior);
+            return expected.ContainsKey(current) || old<0 || (before ? old>=position : old<=position);
+        }
         for(int i=0;i<keys.Length;i++)
         {
             string key=keys[i];
+            if(pending.Contains(key))
+            {
+                // A clipped text preview must not erase an observed player.
+                // Merge rejects changes of sender, event or incompatible media.
+                try
+                {
+                    pendingRows[key]=pendingRows.TryGetValue(key,out var priorRow)
+                        ? MessageIdentityEngine.Merge([priorRow,rows[i]]) : rows[i];
+                }
+                catch(CoverageException) { conflict=true; return false; }
+            }
+            if(i>0 && (!expected.ContainsKey(key) || !expected.ContainsKey(keys[i-1])))
+            {
+                var pair=(keys[i-1],key);
+                int sightings=links.GetValueOrDefault(pair)+1;
+                links[pair]=sightings;
+                repeat |= sightings<2;
+            }
             if(!expected.ContainsKey(key))
             {
                 required.Add(key);
+                if(left>=0 && i<last) durable.Add(key);
                 if(required.Count>2048) throw new CoverageException("Too many unverified IDs");
+                // A clipped window cannot confirm a candidate, but its visible
+                // neighbour and sender can contradict an earlier complete view.
+                var row=rows[i];
+                string? prev=i==0 ? null : keys[i-1];
+                string? following=i+1==keys.Length ? null : keys[i+1];
+                string? sender=row.Role==2 ? row.Sender : null;
+                string kind=row.Kind;
+                int photos=row.PhotoCount;
+                if(witnesses.TryGetValue(key,out var prior))
+                {
+                    if(prior.Role!=row.Role || prior.Sender!=sender ||
+                        Moved(prior.Left,prev,i,true) || Moved(prior.Right,following,i,false))
+                        conflict=true;
+                    // Retain the richest compatible observation. A clipped
+                    // preview cannot downgrade a player or confirm more photos.
+                    if(prior.Kind!=kind)
+                    {
+                        if(MessageIdentityEngine.Promotion(kind,prior.Kind)) kind=prior.Kind;
+                        else if(!MessageIdentityEngine.Promotion(prior.Kind,kind)) conflict=true;
+                    }
+                    photos=Math.Max(photos,prior.Photos);
+                    prev??=prior.Left;
+                    following??=prior.Right;
+                }
+                witnesses[key]=new(prev,following,row.Role,sender,kind,photos);
+                if(row.Kind==kind && row.PhotoCount==photos)
+                {
+                    var count=candidates.TryGetValue(key,out var lastRead) &&
+                        lastRead.Row.Kind==kind && lastRead.Row.PhotoCount==photos ? lastRead.Reads+1 : 1;
+                    candidates[key]=(row,count);
+                }
                 continue;
             }
+            repeat |= CheckMedia(rows[i]);
             if(!next.ContainsKey(key)) next[key]=[];
             if(left>=0)
             {
                 var from=keys[left];
                 next[from].Add(key);
-                // An insertion is evidence only between two remembered IDs.
-                // A later empty view revokes the proof but keeps the obligation.
-                if(left+1==i) claims.Remove(from);
-                else
+                // Missing either endpoint is inconclusive. When both endpoints
+                // remain mounted, a vanished/reordered candidate voids this run.
+                claims.TryGetValue(from,out var old);
+                if(old!=null && old.Right==key)
                 {
+                    int cursor=left;
+                    foreach(var item in old.Items)
+                    {
+                        cursor=Array.IndexOf(keys,item.Key,cursor+1);
+                        if(cursor<0 || cursor>=i) { conflict=true; break; }
+                    }
+                }
+                if(left+1<i)
+                {
+                    if(old!=null && old.Right!=key) conflict=true;
                     var batch=rows[(left+1)..i];
                     string signature=Token.Hash(string.Join('|',batch.Select(row=>
                         row.Key+Token.Hash(row.Sender??"")+row.Role+row.Kind+row.PhotoCount)));
-                    int reads=claims.TryGetValue(from,out var old) && old.Right==key && old.Signature==signature
+                    int reads=old!=null && old.Right==key && old.Signature==signature
                         ? old.Reads+1 : 1;
                     claims[from]=new(key,batch,signature,reads);
                     repeat |= reads<2;
@@ -134,9 +394,10 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
     {
         if(!expected.ContainsKey(newest) || !expected.ContainsKey(oldest) || !original.MatchesTotals(saved))
             return null;
-        bool positioned=false;
-        int attempts=0, retries=0, idle=0, backtracks=0, endReads=0;
+        bool positioned=false, checkedJump=false;
+        int attempts=0, retries=0, idle=0, backtracks=0, endReads=0, extraReads=0, bottomReads=0;
         var gaps=new HashSet<RenderGap>();
+        int pauseSequence=control.PauseSequence;
         string? lastEnd=null;
         async Task<bool> Retry()
         {
@@ -147,6 +408,12 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
         while(true)
         {
             await control.Wait(0,ct);
+            if(pauseSequence!=control.PauseSequence)
+            {
+                endReads=0;
+                lastEnd=null;
+                pauseSequence=control.PauseSequence;
+            }
             Frame f;
             try { f=await source.ObserveAsync(saved.Thread,ct); }
             catch(Exception e) when(e is CoverageException or TimeoutException or System.Runtime.InteropServices.COMException)
@@ -155,76 +422,210 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                 continue;
             }
             if(f.Route!=saved.Thread || f.Lost) return null;
-            if(f.CallActive || control.Paused)
+            if(f.CallActive || f.Block!=HistoryBlock.None || control.Paused)
             {
-                await control.Wait(1500,ct);
+                endReads=0;
+                lastEnd=null;
+                if(!control.Paused) await history.Wait(f.CallActive ? HistoryBlock.Call : f.Block,ct);
                 continue;
             }
-            foreach(var gap in f.Gaps ?? []) gaps.Add(gap.AsKeys());
+            history.ClearReason();
+            if(f.Gaps is {Length:>0})
+                f=f.ExcludeLaterGaps(newest,k=>expected.ContainsKey(k) || required.Contains(k) || pending.Contains(k));
+            if(f.Gaps is {Length:>0})
+            {
+                var mounted=f.Rows.Where(row=>row.Stable).Select(row=>row.Key).ToArray();
+                var slots=f.Gaps.Select(g=>g.AsKeys()).ToArray();
+                PreserveNeighbours(slots,mounted);
+                gaps.UnionWith(slots);
+            }
+            if(gaps.Count>256) return Stop(ReviewStop.Loading);
+            if(gaps.Count>0 && gaps.Any(g=>InsideHistory(g) && Outstanding?.Contains(g)!=true))
+            {
+                var held=(Outstanding ?? []).Union(gaps.Where(InsideHistory)).ToArray();
+                if(held.Length>256) return Stop(ReviewStop.Loading);
+                Outstanding=held;
+                report(next.Count,expected.Count,durable.ToArray());
+                ct.ThrowIfCancellationRequested();
+            }
             if(f.Busy || f.Gaps is {Length:>0} || f.Rows.Length==0 || f.Rows.Any(x=>!x.Event && !x.Stable))
             {
-                if(!await Retry()) return Stop("Message still loading. Resume this scan.");
+                endReads=0;
+                lastEnd=null;
+                await history.Wait(HistoryBlock.Loading,ct);
                 continue;
             }
-            var rows=f.Rows.Where(x=>x.Stable).GroupBy(x=>x.Key).Select(MessageIdentityEngine.Merge).ToArray();
+            Item[] rows;
+            try { rows=MessageIdentityEngine.MergeWindow(f.Rows.Where(x=>x.Stable).ToArray()); }
+            catch(CoverageException) { return Stop(ReviewStop.Conflict); }
+            if(rows.Length==0)
+            {
+                if(!await Retry()) return Stop(ReviewStop.Loading);
+                continue;
+            }
             var keys=rows.Select(x=>x.Key).ToArray();
+            int high=Array.IndexOf(keys,newest), low=Array.IndexOf(keys,oldest);
+            bool beforeCutoff=next.Count==0 && high<0 && !keys.Any(InteriorKey);
+            HashSet<RenderGap>? observedSlots=null;
             foreach(var trio in f.Transient ?? [])
             {
                 if(trio.Length!=3 || trio.Any(string.IsNullOrEmpty)) return null;
                 var gap=new RenderGap(trio[0],trio[1],trio[2]).AsKeys();
-                if(keys.Contains(gap.Left) && keys.Contains(gap.Right) && !next.ContainsKey(gap.Id!))
-                    gaps.Add(gap);
+                int left=Array.IndexOf(keys,gap.Left),right=Array.IndexOf(keys,gap.Right);
+                if(left<0 || right<=left || gap.Locate(keys)>=0) continue;
+                if((high>=0 && left>=high || beforeCutoff && (f.Bottom || positioned)) &&
+                    !InteriorKey(gap.Id!) && !required.Contains(gap.Id!) &&
+                    Outstanding?.Any(g=>g.Id==gap.Id || g.Replacement==gap.Id)!=true) continue;
+                if(!next.ContainsKey(gap.Id!)) gaps.Add(gap);
+                PreserveNeighbours([gap],keys);
+                if(!InsideHistory(gap)) continue;
+                // Save these immediately, before waiting for the old row.
+                // Otherwise an interruption could silently waive one of the IDs.
+                observedSlots??=new(Outstanding ?? []);
+                if(right==left+1) observedSlots.Add(gap);
+                for(int i=left+1;i<right;i++)
+                {
+                    observedSlots.Add(gap with {Replacement=keys[i]});
+                    if(observedSlots.Count>256) return Stop(ReviewStop.Loading);
+                }
+            }
+            if(observedSlots!=null && observedSlots.Count!=(Outstanding?.Length ?? 0))
+            {
+                if(observedSlots.Count>256) return Stop(ReviewStop.Loading);
+                Outstanding=observedSlots.ToArray();
+                report(next.Count,expected.Count,durable.ToArray());
+                ct.ThrowIfCancellationRequested();
             }
             if(gaps.Any(g=>g.Locate(keys)<0))
             {
-                if(!await Retry()) return Stop("Message still loading. Resume this scan.");
+                endReads=0;
+                lastEnd=null;
+                await history.Wait(HistoryBlock.Loading,ct);
                 continue;
             }
             gaps.Clear();
-            int high=Array.IndexOf(keys,newest), low=Array.IndexOf(keys,oldest);
             if(next.Count==0 && high<0)
             {
-                if(++attempts>250 || positioned && f.Top) return null;
-                await source.MoveAsync(saved.Thread,!positioned && !f.Bottom ? "latest" : "older",ct);
+                // Even a navigation frame can expose a bracketed discrepancy
+                // before the cutoff mounts. Do not lose it on the next frame.
+                int first=Array.FindIndex(keys,expected.ContainsKey);
+                int last=Array.FindLastIndex(keys,expected.ContainsKey);
+                if(first>=0 && last>first)
+                {
+                    foreach(string key in keys[first..last])
+                        if(!expected.ContainsKey(key) && durable.Add(key)) required.Add(key);
+                    if(required.Count>2048) return Stop(ReviewStop.Unconfirmed);
+                    report(0,expected.Count,durable.ToArray());
+                }
+                // At a cold bottom, seeing older saved rows without the
+                // cutoff is evidence to wait. A completely newer window
+                // can instead displace the cutoff and require a short seek.
+                if(f.Top && (low>=0 || f.Bottom || positioned) || first>=0 && (f.Bottom || positioned))
+                {
+                    await history.Wait(HistoryBlock.Loading,ct);
+                    continue;
+                }
+                if(f.Bottom && ++bottomReads<=3)
+                {
+                    await control.Wait(control.Interval,ct);
+                    continue;
+                }
+                if(++attempts>250) return null;
+                await history.Move(source,saved.Thread,!positioned && !f.Bottom ? "latest" : "older",ct);
                 positioned=true;
+                retries=0;
                 await control.Wait(control.Interval,ct);
                 continue;
             }
-            int end=high<0 ? keys.Length : high+1;
-            if(low>=end) return null;
-            rows=rows[Math.Max(0,low)..end];
-            keys=keys[Math.Max(0,low)..end];
-            if(next.Count>0 && !keys.Any(next.ContainsKey))
+            int start=Math.Max(0,low), end=high<0 ? keys.Length : high+1;
+            if(start>=end) return Stop(ReviewStop.Order);
+            // Only a visible cutoff proves an arrival outside the snapshot.
+            // Keep this evidence local when virtualization hides the cutoff.
+            bool Inside(string key)=>expected.ContainsKey(key) || durable.Contains(key);
+            if(keys[..start].Any(Inside) || keys[end..].Any(Inside)) return Stop(ReviewStop.Conflict);
+            if(low>=0) earlier.UnionWith(keys[..low]);
+            if(high>=0) later.UnionWith(keys[end..]);
+            if(low<0) while(start<end && earlier.Contains(keys[start])) start++;
+            if(high<0) while(end>start && later.Contains(keys[end-1])) end--;
+            rows=rows[start..end];
+            keys=keys[start..end];
+            if(keys.Any(k=>earlier.Contains(k) || later.Contains(k)))
+                return Stop(ReviewStop.Conflict);
+            if(next.Count>0 && !keys.Any(k=>next.ContainsKey(k) || witnesses.ContainsKey(k)))
             {
-                if(++backtracks>12) return Stop("Could not validate the saved range. Retry in the original chat.");
-                await source.MoveAsync(saved.Thread,"backtrack",ct);
+                if(++backtracks>12) return Stop(ReviewStop.Overlap);
+                await history.Move(source,saved.Thread,"backtrack",ct);
                 await control.Wait(control.Interval,ct);
                 continue;
             }
             if(!rows.All(Matches))
             {
-                if(!await Retry()) return Stop("Sender or event changed. Keep this result and recount separately.");
+                if(!await Retry()) return Stop(ReviewStop.Sender);
                 continue;
             }
             foreach(var item in rows) item.Validate();
             int previous=next.Count;
             bool repeat=Observe(rows,keys);
-            report(next.Count,expected.Count,required.ToArray());
+            report(next.Count,expected.Count,durable.ToArray());
             ct.ThrowIfCancellationRequested();
-            if(next.Count>previous) idle=backtracks=0;
-            else if(++idle>80) return null;
+            if(conflict) return Stop(ReviewStop.Conflict);
+            if(next.Count>previous)
+            {
+                history.Progress(previous>0);
+                idle=backtracks=0;
+            }
+            if(f.Top && low<0)
+            {
+                endReads=0;
+                lastEnd=null;
+                if(history.Expired) return Stop(ReviewStop.Loading);
+                await history.Wait(HistoryBlock.Loading,ct);
+                continue;
+            }
             if(low>=0)
             {
                 var signature=Token.Hash(string.Join('|',keys));
                 endReads=signature==lastEnd ? endReads+1 : 1;
                 lastEnd=signature;
-                if(endReads>=3 && !repeat) return Confirm();
+                // A missing saved ID can return silently after both edges
+                // look stable. Wait in place before reporting it missing.
+                if(endReads>=3 && !repeat && (next.Count==expected.Count || ++extraReads>3))
+                {
+                    if(next.Count==expected.Count)
+                    {
+                        var pendingSlots=Outstanding;
+                        var result=Confirm();
+                        if(result==null || await history.Guard(source,saved.Thread,ct)) return result;
+                        // The page changed or a pause intervened. Keep the
+                        // obligations durable and verify the edge again in place.
+                        Outstanding=pendingSlots;
+                        endReads=0;
+                        lastEnd=null;
+                        continue;
+                    }
+                    if(high>=0 || checkedJump)
+                    {
+                        if(history.Expired) return Confirm();
+                        await history.Wait(HistoryBlock.Loading,ct);
+                        continue;
+                    }
+                    // The viewport may have jumped over a missing section.
+                    // Allow one bounded return, then require fresh edge reads.
+                    checkedJump=true;
+                    endReads=extraReads=0;
+                    await history.Move(source,saved.Thread,"backtrack",ct);
+                    await control.Wait(control.Interval,ct);
+                    continue;
+                }
             }
             else endReads=0;
+            // Only charge the navigation limit for actual navigation reads.
+            // Waiting for a delayed endpoint uses the elapsed retry budget.
+            if(next.Count==previous && ++idle>100) return null;
             retries=0;
             bool hold=low>=0 || repeat || previous==0;
-            if(!hold) await source.MoveAsync(saved.Thread,backtracks>0 ? "careful" : "older",ct);
-            control.ObserveClean(!hold && backtracks==0 && keys.Length>=3);
+            if(!hold) await history.Move(source,saved.Thread,backtracks>0 ? "careful" : "older",ct);
+            control.ObserveClean(!history.Careful && !hold && backtracks==0 && keys.Length>=3);
             if(!hold && control.Settle!=null) await control.Settle(control.Interval,ct);
             else await control.Wait(control.Interval,ct);
         }

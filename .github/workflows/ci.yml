@@ -1,4 +1,4 @@
-name: Windows beta
+name: Windows release
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -49,7 +49,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: windows-beta
+          name: windows-x64
           path: |
             artifacts/FirstChat-Desktop*.exe
             artifacts/FirstChat-Desktop*.zip

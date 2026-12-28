@@ -28,7 +28,7 @@ public static class Token
         return uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
     }
 }
-public sealed record RenderGap(string? Left, string? Id, string? Right)
+public sealed record RenderGap(string? Left, string? Id, string? Right, string? Replacement = null)
 {
     public RenderGap AsKeys()
     {
@@ -38,7 +38,7 @@ public sealed record RenderGap(string? Left, string? Id, string? Right)
             { Length: > 0 and <= 1024 } => "I" + Token.Hash(id),
             _ => throw new CoverageException("Invalid gap")
         };
-        return new(Key(Left), Key(Id), Key(Right));
+        return new(Key(Left), Key(Id), Key(Right), Key(Replacement));
     }
 
     public int Locate(string[] keys)
@@ -46,26 +46,91 @@ public sealed record RenderGap(string? Left, string? Id, string? Right)
         int left = Left == null ? -1 : Array.IndexOf(keys, Left);
         int right = Right == null ? keys.Length : Array.IndexOf(keys, Right);
         if (Left != null && left < 0 || right < 0) return -1;
-        // Without an ID only a unique insertion can explain the loading marker.
+        if (Replacement != null)
+        {
+            int other = Array.IndexOf(keys, Replacement);
+            if (other<=left || other>=right) return -1;
+        }
+        // An anonymous gap needs both neighbours and at least one real row.
+        // The counter must confirm the entire intervening sequence.
         int at = Id != null ? Array.IndexOf(keys, Id)
-            : Left != null && Right != null && right == left + 2 ? left + 1 : -1;
+            : Left != null && Right != null && right >= left + 2 ? left + 1 : -1;
         return at > left && at < right ? at : -1;
     }
 }
-public record Frame(string Route, Item[] Rows, bool Bottom, bool Top, bool Evidence, bool Busy, bool Reverse, double Position = 0, double Height = 0, bool CallActive = false, string[][]? Transient = null, bool Lost = false, RenderGap[]? Gaps = null);
+public record Frame(string Route, Item[] Rows, bool Bottom, bool Top, bool Evidence, bool Busy, bool Reverse, double Position = 0, double Height = 0, bool CallActive = false, string[][]? Transient = null, bool Lost = false, RenderGap[]? Gaps = null, bool GapOnly = false)
+{
+    public HistoryBlock Block { get; init; }
+    internal Frame ExcludeLaterGaps(string? cutoff, Func<string,bool> protectedId)
+    {
+        if(cutoff==null || Gaps is not {Length:>0}) return this;
+        int tip=Array.FindIndex(Rows,x=>x.Stable && x.Key==cutoff);
+        if(tip<0) return this;
+        bool Outside(RenderGap gap)
+        {
+            if(gap.Left==null) return false;
+            int left=Array.FindIndex(Rows,x=>x.Id==gap.Left);
+            if(left<tip || gap.Right!=null && Array.FindIndex(Rows,x=>x.Id==gap.Right)<=left) return false;
+            var keys=gap.AsKeys();
+            return (keys.Id==null || !protectedId(keys.Id)) &&
+                (keys.Replacement==null || !protectedId(keys.Replacement));
+        }
+        var kept=Gaps.Where(gap=>!Outside(gap)).ToArray();
+        return this with { Gaps=kept, Busy=Busy && (kept.Length>0 || !GapOnly) };
+    }
+}
 public record Checkpoint(string Id, string Thread, string Mode, string[] Latest, string[] Previous, long Total = 0, long Mine = 0, long Other = 0, long Unknown = 0, long Duplicates = 0, bool Ambiguous = false, long Seconds = 0, string State = "CREATED", long Updated = 0, string? Cursor = null, long? Oldest = null, long? Newest = null, long LastProgress = 0, long Recovered = 0, long Gaps = 0, long Batches = 0, string[][]? Anchors = null, long SeenAgain = 0, string? ParticipantScope = null, long Voices = 0, long Calls = 0, long Shares = 0, long Revision = 0, string[]? Pending = null, string? PendingProof = null, int PendingCount = 0, int Protocol = 0, long Corrections = 0, long Restarts = 0, long Logged = 0, long Photos = 0, RenderGap[]? Rendering = null, bool UpdatedOnly = false, string? StartTip = null, long PhotoMessages = 0, long Links = 0, long Reels = 0, string[]? Review = null)
 {
+    // Optional for older checkpoints. No identifiers, text, sender labels or timestamps.
+    public ReviewSummary? LastReview { get; init; }
+    public HistoryStats? History { get; init; }
+    public int OrderWindows { get; init; }
+    // Before the first batch the prefix is the whole ordered window.
+    // Partial windows preserve ordering until the combined order is unique.
+    public string[]? StartupPrefix { get; init; }
+    public string[]? StartupExtra { get; init; }
+    public string[][]? StartupWindows { get; init; }
+    public bool StartupConflict { get; init; }
+    public int StartupMissing { get; init; }
+    public string[]? PendingKinds { get; init; }
+    public int[]? PendingPhotos { get; init; }
     public static Checkpoint New(string thread, string mode = "Count") => new(Guid.NewGuid().ToString("N"), thread, mode, [], [], Protocol: 5);
-    public int Awaiting => PendingCount + (Rendering?.Length ?? 0) + (Review == null ? 0 : Math.Max(1,Review.Length));
+    public int Awaiting => PendingCount + (StartTip!=null ?
+        Math.Max(StartupConflict ? 1 : 0,Math.Max(StartupMissing,StartupExtra?.Length ?? 0)) : StartupPrefix?.Length ?? 0) +
+        (Rendering?.Length ?? 0) + (Review == null ? 0 : Math.Max(1,Review.Length));
     public bool Balanced => Total == Mine + Other + Unknown;
+}
+public enum ReviewStop { Interrupted, Missing, Order, Sender, Conflict, Unconfirmed, Disappeared, Loading, Overlap }
+public sealed record ReviewSummary(int Matched, int Expected, int Extra, ReviewStop Reason)
+{
+    // Only a traversal that reached both endpoints may report missing records.
+    public int? Missing => Reason==ReviewStop.Missing ? Expected-Matched : null;
 }
 public record Alignment(int Shared, int Take, bool Gap, bool Uncertain);
 public static class MessageIdentityEngine
 {
     public static bool Share(string kind) => kind is "photo" or "link" or "post" or "reel";
     public static bool Promotion(string from, string to) =>
-        from != to && (from is "text" or "unknown" or "attachment" or "audio" && (Share(to) || to is "voice" or "video" or "file" or "sticker" or "gif")
-            || from == "link" && to is "post" or "reel");
+        from != to && (from is "text" or "unknown" or "attachment" or "audio" or "reply" or "forwarded" or "edited" or "emoji" &&
+            (Share(to) || to is "voice" or "video" or "file" or "sticker" or "gif")
+            || from == "link" && to is "post" or "reel" || from=="video" && to=="reel");
+
+    // Adjacent player/preview copies describe one message. A non-adjacent
+    // repeat has no trustworthy position and cannot serve as an anchor.
+    public static Item[] MergeWindow(Item[] rows)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<Item>(rows.Length);
+        for (int i=0;i<rows.Length;)
+        {
+            var item=rows[i];
+            if(!item.Stable || !seen.Add(item.Id!)) throw new CoverageException("Ambiguous message order");
+            int start=i++;
+            while(i<rows.Length && rows[i].Id==item.Id) i++;
+            result.Add(i==start+1 ? item : Merge(rows[start..i]));
+        }
+        return result.ToArray();
+    }
 
     // Only a richer, compatible representation wins. A call cannot silently
     // replace a message and unrelated kinds have no order-dependent winner.
@@ -76,13 +141,12 @@ public static class MessageIdentityEngine
         {
             if (row.Role != best.Role || row.Event != best.Event || row.Role == 2 && row.Sender != best.Sender)
                 throw new CoverageException("Conflicting sender or event");
-            if (row.Kind == best.Kind)
-            {
-                if (row.PhotoCount > best.PhotoCount) best = row;
-                continue;
-            }
-            if (Promotion(best.Kind, row.Kind)) best = row;
-            else if (!Promotion(row.Kind, best.Kind)) throw new CoverageException("Conflicting message types");
+            var other = row;
+            if (row.Kind == best.Kind ? row.PhotoCount>best.PhotoCount : Promotion(best.Kind,row.Kind))
+                (best,other)=(row,best);
+            else if (row.Kind!=best.Kind && !Promotion(row.Kind, best.Kind))
+                throw new CoverageException("Conflicting message types");
+            best=best with { Time=best.Time??other.Time, Text=string.IsNullOrWhiteSpace(best.Text)?other.Text:best.Text };
         }
         return best;
     }
@@ -134,6 +198,8 @@ public sealed class ScanControl
     public void ObserveClean(bool clean) => cleanReads = clean ? Math.Min(cleanReads + 1, 3) : 0;
     public volatile bool Paused;
     public volatile bool PauseAcknowledged;
+    internal long PausedMilliseconds { get; private set; }
+    internal int PauseSequence { get; private set; }
     public volatile int Interval = 550;
     public async Task Wait(int ms, CancellationToken ct)
     {
@@ -142,8 +208,10 @@ public sealed class ScanControl
         if (Paused)
         {
             PauseAcknowledged = true;
+            long started=Environment.TickCount64;
+            PauseSequence++;
             try { while (Paused) await Task.Delay(100, ct); }
-            finally { PauseAcknowledged = false; }
+            finally { PausedMilliseconds+=Environment.TickCount64-started; PauseAcknowledged = false; }
         }
         ct.ThrowIfCancellationRequested();
     }

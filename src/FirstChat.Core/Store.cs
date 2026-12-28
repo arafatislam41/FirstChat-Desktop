@@ -32,6 +32,8 @@ public sealed partial class Store : IDisposable
  CREATE TABLE IF NOT EXISTS journal(session TEXT REFERENCES sessions(id) ON DELETE CASCADE,mid TEXT,body BLOB NOT NULL,PRIMARY KEY(session,mid)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS albums(session TEXT, mid TEXT, items INTEGER NOT NULL,
      PRIMARY KEY(session,mid), FOREIGN KEY(session,mid) REFERENCES records(session,mid) ON DELETE CASCADE) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS order_windows(session TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+     ordinal INTEGER NOT NULL, ids TEXT NOT NULL, PRIMARY KEY(session,ordinal)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,data BLOB);
  PRAGMA user_version=1;
  """);
@@ -81,12 +83,19 @@ public sealed partial class Store : IDisposable
         Exec("INSERT INTO sessions VALUES($p0,$p1,$p2,$p3,$p4) ON CONFLICT(id) DO UPDATE SET state=excluded.state,updated=excluded.updated,data=excluded.data", a.Id, Token.Hash(a.Thread), a.Updated, a.State, Vault.Seal(JsonSerializer.Serialize(a)));
         return a;
     }
-    public Checkpoint Commit(Checkpoint a, IReadOnlyList<Item> batch, string[] boundary, bool names = false, CancellationToken ct = default, string[]? latest = null, string[]? confirmed = null)
+    public Checkpoint Commit(Checkpoint a, IReadOnlyList<Item> batch, string[] boundary, bool names = false, CancellationToken ct = default, string[]? latest = null, string[]? confirmed = null, IReadOnlyList<Item>? corrections = null, string[]? verifiedOrder = null)
     {
         using var tx = db.BeginTransaction();
         active = tx; var prior = Read(a.Id);
         CheckProgress(prior, a);
-        if (latest != null) a = a with { Latest = latest, StartTip = null };
+        if (corrections is { Count: > 0 })
+            a = ApplyCorrections(a, corrections) ?? throw new CoverageException("Unverified media correction");
+        if (latest != null)
+        {
+            if(a.StartupConflict || a.StartupExtra is {Length:>0} || a.StartupWindows is {Length:>0})
+                throw new CoverageException("Unverified startup messages");
+            a = a with { Latest = latest, StartTip = null, StartupMissing=0 };
+        }
         if (prior == null) Write(a);
         using var log = LogText ? Cmd("INSERT INTO journal VALUES($p0,$p1,$p2)", a.Id, "", Array.Empty<byte>()) : null;
         using var insert = Cmd("INSERT INTO records VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7) ON CONFLICT(session,mid) DO NOTHING", a.Id, "", 0, "", 0L, "", 0, 0);
@@ -152,11 +161,41 @@ public sealed partial class Store : IDisposable
             if (row.Time is long ts) { oldest = Math.Min(oldest ?? ts, ts); newest = Math.Max(newest ?? ts, ts); }
             switch (row.Role) { case 1: mine++; break; case 2: other++; break; default: unknown++; break; }
         }
+        if (a.StartupPrefix is {Length:>0} prefix && batch.Count>0)
+        {
+            var wanted=prefix.ToHashSet();
+            var returned=batch.Select(x=>x.Key).Where(wanted.Contains).ToArray();
+            // A displaced prefix was seen before the first committed row.
+            // An interior repair may never consume it, even in a full review.
+            if(returned.Length>0 && a.Previous.Length>0 && (boundary.Length<=batch.Count ||
+                boundary[batch.Count]!=a.Previous[0] ||
+                !batch.Select(x=>x.Key).SequenceEqual(boundary.Take(batch.Count))))
+                throw new CoverageException("Displaced startup messages must precede the saved edge");
+            if(!prefix.TakeLast(returned.Length).SequenceEqual(returned))
+                throw new CoverageException("Changed startup order");
+            if(returned.Length>0)
+                a=a with {StartupPrefix=returned.Length==prefix.Length ? null : prefix[..^returned.Length]};
+        }
         // Clear the obligation only in a transaction containing all its records.
         if (a.Rendering != null && confirmed is { Length: > 0 } && AllKnown(a.Id, confirmed))
             a = a with { Rendering = null };
         if (boundary.Length > 0 && a.Mode is "Count" or "Scroll" && batch.Count > 0)
+        {
+            // Record only stable hashed IDs, in the same transaction as the
+            // count. For a prepend only one shared endpoint is needed.
+            if (!uncertain && duplicates==a.Duplicates && batch.All(x=>x.Stable))
+            {
+                var order=verifiedOrder ?? (a.Previous.Length==0 ? batch.Select(x=>x.Key).ToArray() :
+                    batch.Select(x=>x.Key).SequenceEqual(boundary.Take(batch.Count))
+                        ? boundary.Take(batch.Count+1).ToArray() : boundary);
+                if(order.Length>1)
+                {
+                    a=a with { OrderWindows=a.OrderWindows+1 };
+                    Exec("INSERT INTO order_windows VALUES($p0,$p1,$p2)",a.Id,a.OrderWindows,JsonSerializer.Serialize(order));
+                }
+            }
             a = a with { Batches = a.Batches + 1, Anchors = (a.Anchors ?? []).Prepend(boundary.Take(6).ToArray()).Take(12).ToArray() };
+        }
         var next = Write(a with { Photos = photos, Logged = logged, Voices = voices, Calls = calls, Shares = shares, Total = mine + other + unknown, Oldest = oldest, Newest = newest, LastProgress = mine + other + unknown > a.Total ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : a.LastProgress, Mine = mine, Other = other, Unknown = unknown, Duplicates = duplicates, Previous = boundary, Ambiguous = uncertain });
         ct.ThrowIfCancellationRequested(); tx.Commit(); return next;
     }
@@ -233,11 +272,21 @@ public sealed partial class Store : IDisposable
         using var tx = db.BeginTransaction();
         active = tx;
         CheckProgress(Read(cp.Id), cp);
+        if (ApplyCorrections(cp, changes) is not { } corrected) return null;
+        var updated = Write(corrected);
+        tx.Commit();
+        return updated;
+    }
+
+    // The caller owns the transaction, including any newly recovered rows.
+    Checkpoint? ApplyCorrections(Checkpoint cp, IReadOnlyList<Item> changes)
+    {
         foreach (var row in changes)
         {
             if (!row.Stable || row.Event || row.Role == 0) return null;
             row.Validate();
-            using var prior = Cmd("SELECT kind FROM records WHERE session=$p0 AND mid=$p1 AND role=$p2 AND event=0", cp.Id, row.Key, row.Role);
+            string who=Token.Hash((cp.ParticipantScope??cp.Id)+":"+(row.Mine?"self":row.Sender));
+            using var prior = Cmd("SELECT kind FROM records WHERE session=$p0 AND mid=$p1 AND role=$p2 AND event=0 AND who=$p3", cp.Id, row.Key, row.Role, who);
             if (prior.ExecuteScalar() is not string kind) return null;
             if (kind == "photo" && row.Kind == "photo" && cp.Protocol >= 5)
             {
@@ -258,11 +307,9 @@ public sealed partial class Store : IDisposable
                 Shares = cp.Shares + (MessageIdentityEngine.Share(row.Kind) ? 1 : 0) - (MessageIdentityEngine.Share(kind) ? 1 : 0)
             };
         }
-        var updated = Write(cp);
-        tx.Commit();
-        return updated;
+        return cp;
     }
-    public string? Disagreement(string id, Item row, bool hybrid)
+    public string? Disagreement(string id, Item row, bool hybrid, string? participantScope = null, int protocol = 5)
     {
         using var c = Cmd("SELECT role,event,kind,who FROM records WHERE session=$p0 AND mid=$p1", id, row.Key);
         using var r = c.ExecuteReader();
@@ -270,12 +317,12 @@ public sealed partial class Store : IDisposable
         if (r.GetBoolean(1) != row.Event) return "event classification";
         if (r.GetInt32(0) != row.Role || hybrid && row.Role == 0)
             return row.Role == 0 ? "sender unavailable" : r.GetInt32(0) == 0 ? "new sender evidence" : "conflicting sender";
-        if (!hybrid && row.Role == 2 && r.GetString(3) != Token.Hash(id + ":" + row.Sender))
+        if (!hybrid && row.Role == 2 && r.GetString(3) != Token.Hash((participantScope??id) + ":" + row.Sender))
             return "conflicting sender";
         string previous = r.GetString(2);
         r.Close();
         if (!hybrid && (MessageIdentityEngine.Promotion(previous, row.Kind) ||
-            previous == "photo" && row.Kind == "photo" && row.PhotoCount > 1 && row.PhotoCount > AlbumSize(id,row.Key)))
+            protocol>=5 && previous == "photo" && row.Kind == "photo" && row.PhotoCount > 1 && row.PhotoCount > AlbumSize(id,row.Key)))
             return "media classification";
         return null;
     }
@@ -303,12 +350,52 @@ public sealed partial class Store : IDisposable
         using var c = Cmd("SELECT count(*) FROM records WHERE session=$p0 AND mid IN (SELECT value FROM json_each($p1))", id, JsonSerializer.Serialize(keys));
         return (long)c.ExecuteScalar()!;
     }
-    internal Dictionary<string,(int Role,string Who,bool Event)> SavedIdentities(string id)
+    bool HasOrderWindows(Checkpoint saved)
     {
-        using var command = Cmd("SELECT mid,role,who,event FROM records WHERE session=$p0",id);
+        using var query=Cmd("SELECT count(*) FROM order_windows WHERE session=$p0",saved.Id);
+        return (long)query.ExecuteScalar()! == saved.OrderWindows;
+    }
+    internal bool OrderMatches(Checkpoint saved,Dictionary<string,int> rank,out bool complete)
+    {
+        // Legacy sessions have no order windows. Never infer missing evidence
+        // from timestamps, the SQLite row order or the user's scroll position.
+        complete=false;
+        var linked=new bool[Math.Max(0,rank.Count-1)];
+        using var query=Cmd("SELECT ordinal,ids FROM order_windows WHERE session=$p0 ORDER BY ordinal",saved.Id);
+        using var reader=query.ExecuteReader();
+        int count=0;
+        while(reader.Read())
+        {
+            if(reader.GetInt32(0)!=++count ||
+               JsonSerializer.Deserialize<string[]>(reader.GetString(1)) is not {Length:>1} keys) return false;
+            int previous=-1;
+            foreach(string key in keys)
+            {
+                if(!rank.TryGetValue(key,out int position) || position<=previous) return false;
+                if(previous>=0 && position==previous+1) linked[previous]=true;
+                previous=position;
+            }
+        }
+        complete=!linked.Contains(false);
+        return count==saved.OrderWindows;
+    }
+    internal HashSet<string> KnownKeys(string id, string[] keys)
+    {
+        using var query = Cmd("SELECT mid FROM records WHERE session=$p0 AND mid IN (SELECT value FROM json_each($p1))", id, JsonSerializer.Serialize(keys));
+        using var reader = query.ExecuteReader();
+        var result = new HashSet<string>();
+        while (reader.Read()) result.Add(reader.GetString(0));
+        return result;
+    }
+    internal Dictionary<string,(int Role,string Who,bool Event,string Kind,int Photos)> SavedIdentities(string id)
+    {
+        using var command = Cmd("""
+            SELECT r.mid,r.role,r.who,r.event,r.kind,coalesce(a.items,1)
+            FROM records r LEFT JOIN albums a ON a.session=r.session AND a.mid=r.mid WHERE r.session=$p0
+            """,id);
         using var reader = command.ExecuteReader();
-        var result = new Dictionary<string,(int,string,bool)>();
-        while (reader.Read()) result.Add(reader.GetString(0),(reader.GetInt32(1),reader.GetString(2),reader.GetBoolean(3)));
+        var result = new Dictionary<string,(int,string,bool,string,int)>();
+        while (reader.Read()) result.Add(reader.GetString(0),(reader.GetInt32(1),reader.GetString(2),reader.GetBoolean(3),reader.GetString(4),reader.GetInt32(5)));
         return result;
     }
     public bool AllKnown(string id, string[] keys) => Known(id, keys) == keys.Length;

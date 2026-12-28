@@ -1,8 +1,79 @@
-# Windows beta test record
+# FirstChat Desktop · Windows test record
 
-## Beta 5 · Windows x64
+## Version 1.0.0 · Windows x64
 
-### Results
+### Release packaging
+
+The versioned 1.0.0 Windows solution passed a local Release build, 291 .NET tests and six recovery probes. The isolated desktop acceptance suite also checks that a stable install skips its own release and older beta builds when checking for updates.
+
+### Review 05 · interrupted history and stale observations
+
+The local Release build completed with zero errors and warnings. All **291 .NET tests** passed, including 27 review 05 tests. All six separate child-process recovery probes and the isolated desktop acceptance suite passed. The core assemblies matched across the test, application and replay outputs. The desktop assembly matched the browser test output.
+
+All 15,000 generated cases met their expected outcomes. Of these, 9,000 finished on the first pass, 4,000 finished after Resume and 2,000 remained incomplete as intended on route or sender conflicts. The 4,000 resumptions are part of the 6,000 initial stops. These cases vary the data within 15 single-window templates. The separate 100 variable-window runs and WebView2 checks exercise movement and revalidation.
+
+The first 12 counter cases and eight WebView2 checks reproduced failures on the previous local tree. The periodic-resize cases showed inadequate time assigned to loading retries, even when the simulated feed eventually finished. The frequency of these situations in a real Messenger conversation remains unknown.
+
+| Risk | Verified local behavior |
+| --- | --- |
+| Contradictory startup order | A conflicting read leaves the original sequence, prior extra IDs and precedence constraints intact. An ID seen only on the rejected frame never becomes an unconstrained requirement. A later consistent observation can complete. |
+| Clipped and adjacent gaps | Left, right and both clipped neighbours, a recycled row, and two adjacent slots in either input order survive interruption. After a backup round trip, three slots in the wrong order preserve the prior count. Correct order recovers each once. |
+| Displaced cutoff and waits | A seek can cross later arrivals without charging ordinary probes as history retries. When older saved IDs mount before the cutoff, movement stops for the delayed row. Periodic height changes cannot bypass the wait. A first-frame gap can survive displacement before the first clean read. |
+| Stale writes | Same-transcript changes receive bounded rechecks. A changing introduction cannot certify the top. A repeated mutation storm stops after the initial check and three retries. A late voice note is promoted once. Cancellation, disappearance, sender conflict and restore prompts preserve the uncommitted repair for a later attempt. |
+| Notice scope | Long dialog copy, action labels and synthetic grid system rows can request recovery. Labelled chat rows, hidden instructions and hidden introductions cannot supply a prompt or start evidence in the tested cases. |
+
+The real WebView2 reader ran against isolated HTML. A hover class added between observation and the first write caused a fresh read, followed by a correct eight-message result. With two hidden adjacent rows, SQLite reopened with six messages. Removing the nodes generated a third ordering constraint for the same two IDs. The test initially assumed one constraint per ID. The corrected assertion verifies both original tuples, the exact missing ID set, unchanged total and absence of both IDs from stored records. Restoring both rows recovered eight unique messages. The separate scroll test crossed 11 mounted windows, with all 48 IDs and one recovered message.
+
+All five timed WebView2 cases matched the 100 expected IDs and sender totals with no duplicates. The 90-second hidden row case took 113.740 seconds overall, with 64 observations, six movements and 93.138 seconds of recorded history waits. These times describe this fixture only.
+
+The two additional child-process exit tests interrupt a saved-range review with simultaneous insertion, rendering and review obligations, and a startup order conflict. Both reopen the local store, verify analytics redaction, restore a backup, compare ordering metadata and check the final six records including a voice note. They do not simulate power loss.
+
+No account, personal save, real network outage, live encrypted history or actual Messenger restore flow was used. The checks used synthetic data only.
+
+### Review 04 · loading, ordering and Resume
+
+Local review of the five reported risks found reproducible defects in all five groups. Before the fixes, 15 of the first 16 .NET cases and 14 of the first 15 added browser checks failed. The original smaller-window example advanced on its own, so its replacement requires actual movement before revealing the displaced row. Two follow-up cases reproduced an early stop on changing heights and an extra arrival counted during a paused update.
+
+| Area | New local evidence |
+| --- | --- |
+| Startup order | An earlier ID cannot return inside a saved suffix. Partial windows preserve order through cancellation and a smaller viewport. A displaced cutoff is reacquired before counting. Reports omit the internal sequences. |
+| Browser checks | Voice buttons, call cards, changes to a child label, duration, forwarding, edit markers, row visibility, text and quote structure invalidate stale reads. A replacement transcript remains observed during a call. |
+| Combined recovery | A pending insertion and a loading slot recover together. A gap beside an uncommitted neighbour on either side survives reopening. Missing proof retains the prior count. |
+| Delay and pause | Delayed endpoints across windows, changing height and an empty seek cannot exhaust or renew the wrong wait budget. Pausing at the first write, last check, saved-range repair or update requires a fresh read. A later arrival stays outside the interval. |
+| Notice scope | Sibling-labelled rows, unrelated alerts, hidden controls and quoted content do not request recovery in these fixtures. Visible multipart notices and a recovery dialog next to a form are detected. |
+
+The local Release suite passed **264 tests**, including 24 review 04 cases. Four of those tests each run 25 generated sequences, covering **100** multi-window resumes with changing viewport sizes, delayed endpoints, an interrupted load, a new arrival and one omitted voice note, reel, album or missed call. They check the original IDs, sender counts, event and media counts, outstanding evidence and duplicate count. Delays are simulated here.
+
+The 15,000-case rerun uses 15 single-window templates. All seeds met their expected outcome. Of 6,000 initial stops, 4,000 recovered on Resume and 2,000 correctly stayed incomplete for route or sender conflicts. Together with 9,000 first-pass completions this yields 13,000 completed cases. The variable-window tests above exercise scrolling separately.
+
+Four abrupt-exit probes passed. The fourth terminated a child with two partial startup orders, reopened its SQLite checkpoint, then recovered 11 records through two smaller windows, including a voice note and excluding a later arrival. This covers process termination. It does not simulate a machine losing power.
+
+The isolated Windows acceptance run used the actual browser adapter to scroll a synthetic page. SQLite initially held 47 of 48 records. Only 16 rows were mounted at a time. WebView2 traversed 11 window positions, recovered exactly one missing record, and finished with all 48 IDs, 24 messages in each direction and zero duplicates. The fixture uses real scroll positions and start evidence with shortened scheduling delays. The separate timed replays below use controlled boundaries.
+
+All five timed replays matched 100 of 100 expected IDs with zero duplicates. The final 90-second delayed-row run took 114.125 seconds with 64 reads, six moves and 93.445 seconds of history waits. The clock was real and the WebView2 page was synthetic.
+
+One repeated suite run encountered a Windows sharing violation deleting a temporary test database after the large-review test. Test cleanup now retries Windows sharing and lock violations for at most 775 ms of scheduled delays. A persistent lock still fails the test. The full rerun and three additional isolated runs of that case passed.
+
+These checks do not exercise a live Messenger account, actual E2EE recovery, a real renderer crash or a network outage. The previous personal result was not reopened. Live scrolling was excluded from this review.
+
+### Earlier Messenger loading and Resume checks · local only
+
+The [history checks](MESSENGER-RELIABILITY.md) were evaluated in isolation. No account, personal history, real network interruption, live encrypted conversation or Messenger restore operation was used. These checks do not establish the number of messages in any personal conversation. These results describe the development build.
+
+- The Release solution build completed without warnings. All **240** tests passed, including 31 history-loading cases. The latter use generated frames and simulated time for 5, 20, 45 and 90 second delays, silent omissions, offline and sync notices, an extended slow overlap, and a two-minute call during a pending load. An acknowledged pause while checking the oldest rows required fresh evidence.
+- The interrupted-startup reproducer originally completed a nine-message snapshot after an interior record disappeared from a ten-message sequence. Both variants now hold the count, then recover the original ten IDs when they return. Two later arrivals remain excluded. The report contains the number of missing IDs and omits the internal startup arrays.
+- All three abrupt process exit probes passed. Each child exited before orderly cleanup. The parent reopened SQLite and verified the original ten IDs and totals with zero duplicates. The startup probe also attempted an incomplete resume before the lost row returned.
+- All 15,000 generated cases produced their expected outcomes. 9,000 completed immediately. Of 6,000 initial stops, 4,000 completed after Resume and 2,000 deliberately stayed incomplete on a changed route or conflicting sender. The checks cover exact IDs, sender totals, voice notes, shares, separate call events and arrivals after the cutoff. The core binary in this run matched the one used by the unit, browser and abrupt exit tests. The 31 targeted history cases also passed a separate repeat run.
+- Isolated Windows acceptance passed. The browser cases include a visible spinner before the log appears, a Bengali recovery dialog, message and quote lookalikes, a normal encryption notice, a call with row recycling, a same-route page replacement, a late prepend during the final check, and sender, media, ID or restore changes between observation and commit.
+- Five timed WebView2 replays used the desktop pre-commit check. Each read 100 expected IDs through 40 recycled elements, with 50 messages in each direction, zero duplicates, six movements and matching storage totals. Movement while a load was blocked would fail the fixture. The first four runs delayed a row by 2, 1.35, 2 and 5 seconds. The separate `--slow-history` run hid a row for **90 real seconds**. The final run took 114.003 s with 64 observations and 93.361 s of history waits, including the extra confirmation interval for the recovered row. The elapsed time is for this local fixture only.
+
+The startup and delayed-load tests exercise partial windows that give the reader some evidence of missing content. A message that was never rendered and left no detectable gap remains outside the test oracle. The synthetic browser supplies controlled conversation boundaries. It does not run Meta's sync service. Earlier live and performance results below concern earlier builds.
+
+### Local review after 82258b5
+
+The [Beta 5 audit record](BETA5-AUDIT.md) covers the local work. The first pass ran 183 unit tests. The second pass verified all 209 tests and added [order storage measurements](BETA5-AUDIT.md#order-storage-benchmark). Both abrupt-exit probes, isolated WPF acceptance and four delayed-row WebView2 runs passed. The final core assembly matched the one used by all the synthetic suites. Across 15,000 scenarios, 9,000 completed on the first attempt and 4,000 more completed after resume. The remaining 2,000 stopped as expected on a route change or inconsistent sender evidence. No live test or publishing step was performed in this review.
+
+### Earlier results
 
 The initial [clean Windows run](https://github.com/arafatislam41/FirstChat-Desktop/actions/runs/51772485160) passed all 117 unit tests, abrupt process exit in both insertion and unrendered-slot cases, 1,500 generated scenarios, the delayed WebView2 suite, and the installer and portable tests. The runner installed the checksum-pinned Beta 4 build, created synthetic history, upgraded, reinstalled, restored that history from backup and checked removal. The local run included 15,000 generated scenarios. The separate desktop acceptance suite verified an accessible primary action, pause feedback, actual pause acknowledgement, resume, a narrow window and five export formats.
 
@@ -24,6 +95,14 @@ The soak exercises a hidden WebView2 fixture and repeated database commits, with
 
 The expanded local suite passed 133 unit tests. A simulated 4,800-message conversation had two missing records within its saved range and 65 arrivals after the cutoff. Verification held the displayed total constant, repaired both missed records, continued from the original edge and matched all 4,800 IDs with zero duplicates. Separate cases covered a missing saved ID, changed sender, changed order, a disputed ID that vanished, cancellation and multiple overlapping windows. The review handled a displaced first row and a jump beyond the overlap. Two further fixtures included every original ID but had ambiguous or contradictory ordering. Both stopped without adding messages. Moving windows with a voice note, an album and its repeated preview were accepted only after confirmation. Single reads, disappearing media and a sender change left the total unchanged. The desktop acceptance suite checked the saved-scan action on a stopped task. The 1,500 generated scenarios, abrupt exit tests and delayed-row suite were repeated after this change.
 
+### Offline tests for partial windows
+
+An earlier local run passed 145 unit tests, including 12 new cases. The last [Windows CI run](https://github.com/arafatislam41/FirstChat-Desktop/actions/runs/51826199690) tested the earlier 133-test revision. The local rerun covered both abrupt exits, synthetic desktop acceptance, delayed WebView2 rows and 15,000 generated scenarios. Of those scenarios, 13,000 completed, including 4,000 successful resumptions. The remaining 2,000 stopped as expected. The new changes have not been tested on a live chat or released.
+
+In the synthetic six-record fixture, two complete views contain a candidate voice note between the same saved neighbours. A later clipped view changes the candidate's sender, role, event classification, neighbour, media type or album size. All six variants previously completed. They must now preserve the six saved messages and flag the disagreement. A separate set of cases checks that a less detailed preview cannot erase a confirmed voice note, reel or album.
+
+At a stable boundary, a delayed record can still appear during three extra stationary observations. The fixture with a permanent omission reports five of six saved records matched, one unseen and one disputed addition. These numbers survive backup and restore. A successful retry clears the summary. If the overlap breaks before the oldest boundary, the missing count stays unknown. The isolated desktop acceptance test checks the English and Bengali labels. These tests do not establish recovery on a live conversation.
+
 ### Incomplete rows and recovery
 
 On the original Beta 4 implementation, the new WebView2 regression returned COMPLETED with 99 out of 100 when a row was present but lacked a layout box for 2 seconds. The new reader records pending slots within the same traversal as visible rows. The counter rechecks the neighbours and saved boundary. Hidden slots are never counted. The regression rejects any incorrect ID set, duplicate write, sender split, total or completion status.
@@ -36,12 +115,18 @@ The storage benchmark processed 1,100,000 synthetic rows with 11,000 extra repea
 
 From a clean checkout, run the locked restore, browser bundle and Release build commands in the Windows workflow. The following tests use synthetic data.
 
+On the local test host the default npm command shell did not resolve the installed esbuild shim. Running `npm --script-shell="$((Get-Command powershell.exe).Source)" run build` used the same locked package and produced the same embedded browser bundle without changing global settings.
+
 ```powershell
 dotnet test FirstChat.Desktop.sln -c Release --no-build
 dotnet run --project tests/FirstChat.PerformanceTests -c Release --no-build -- --crash-test
 dotnet run --project tests/FirstChat.PerformanceTests -c Release --no-build -- 15000 --scenarios
+foreach ($size in 10000, 50000, 100000) {
+    dotnet run --project tests/FirstChat.PerformanceTests -c Release --no-build -- $size --repair-benchmark
+}
 dotnet run --project tests/FirstChat.PerformanceTests -c Release --no-build -- 1100000
 dotnet run --project tests/FirstChat.Replay -c Release -- --regression
+dotnet run --project tests/FirstChat.Replay -c Release -- --slow-history
 dotnet run --project tests/FirstChat.Replay -c Release -- --pairs
 ```
 

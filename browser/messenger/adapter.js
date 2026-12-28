@@ -8,6 +8,14 @@ const SEARCH_SELECTORS = [
   'input[placeholder="কথোপকথনে অনুসন্ধান করুন"],input[aria-label="কথোপকথনে অনুসন্ধান করুন"]',
 ];
 const MESSAGE_LABEL = '[aria-label*="Message sent"], [aria-label*="মেসেজ পাঠানো"],time[datetime]';
+const messageMarker=MESSAGE_LABEL + ',[data-message-id]';
+const noticeExclude=messageMarker + ',blockquote,[data-quoted-message],[role=article],[aria-hidden=true],[hidden],aside,nav,[role=navigation],[contenteditable],input,textarea,select,[role=textbox],script,style';
+const excludeNoticeNode=node=>{
+  if (node.closest(noticeExclude)) return true;
+  const row=node.closest('[role=row]');
+  // A grid can wrap an actual system notice in an unlabelled row.
+  return !!row && (row.matches(messageMarker) || !!row.querySelector(messageMarker));
+};
 const safeText = (element) => normalizeText(element?.innerText || element?.textContent || '');
 const rectangle = (element) => element.getBoundingClientRect();
 
@@ -350,8 +358,7 @@ export class MessengerAdapter {
     }
     return null;
   }
-  messageScroller() {
-    const transcript = this.transcript();
+  messageScroller(transcript = this.transcript()) {
     if (!transcript) return null;
     if (
       this.scroller &&
@@ -368,13 +375,80 @@ export class MessengerAdapter {
     );
     return (this.scroller = candidates.sort((a, b) => b.clientHeight - a.clientHeight)[0] || transcript);
   }
-  sampleHistory(container) {
-    const transcript = this.transcript();
+  // Read only the text of visible notices. Never inspect typed credentials,
+  // form values, message bodies, quoted content or unrelated side panels.
+  noticeText(el) {
+    if (excludeNoticeNode(el)) return '';
+    const walker=this.document.createTreeWalker(el,this.window.NodeFilter.SHOW_TEXT);
+    let value=(el.getAttribute('aria-label')||'').slice(0,2400);
+    for(let node=walker.nextNode();node && value.length<2400;node=walker.nextNode()){
+      const owner=node.parentElement;
+      if(excludeNoticeNode(owner) || (owner!==el && !this.isVisible(owner)))continue;
+      value+=' '+node.nodeValue.slice(0,2400-value.length);
+    }
+    return normalizeText(value);
+  }
+  historyBlock(log) {
+    if (this.window.navigator.onLine === false) return 'Offline';
+    const notice = '[role=alert],[role=status],[role=banner],[role=note],[role=dialog],[role=alertdialog]';
+    const main=log?.closest('main,[role=main]');
+    const nodes = new Set(this.all(notice));
+    if (log) {
+      for (const el of this.all('div,section,p,header,button',log)) {
+        if (!excludeNoticeNode(el) && !el.querySelector(messageMarker)) nodes.add(el);
+      }
+    }
+    let result = 'None';
+    for (const el of nodes) {
+      if (excludeNoticeNode(el) || !this.isVisible(el)) continue;
+      const dialog=el.matches('[role=dialog],[role=alertdialog]');
+      if (log && !log.contains(el) && !dialog &&
+          (!main || !el.matches('[role=alert],[role=status],[role=banner]') ||
+           el.closest('main,[role=main]')!==main)) continue;
+      if (dialog && [el,...this.all('[aria-label],[data-call-type]',el)].some(n=>
+        !excludeNoticeNode(n) && this.isVisible(n) && (n.hasAttribute('data-call-type') ||
+        /incoming call|answer call|decline call|end call|incoming (audio|video) call|কল ধরুন|কল শেষ|ইনকামিং কল/i.test(n.getAttribute('aria-label')||''))))
+        return 'Call';
+      // Give visible controls a separate allowance even after long explanatory copy.
+      const actions=el.matches(notice) ? this.all('button,[role=button],[aria-label]',el)
+        .filter(n=>!excludeNoticeNode(n) && this.isVisible(n)).slice(0,32)
+        .map(n=>this.noticeText(n).slice(0,180)).join(' ') : '';
+      const text=this.noticeText(el)+' '+actions;
+      if (/(?:log|sign) in (?:again|to (?:messenger|facebook))|session (?:has )?expired|আবার লগ ইন|সেশন শেষ/u.test(text))
+        return 'Login';
+      if (/enter (?:your )?(?:\d[ -]digit )?pin|restore (?:your )?(?:messages|chat|history)|sync now|sync your (?:chat|message)|পিন (?:দিন|লিখুন)|(?:বার্তা|মেসেজ|চ্যাট) পুনরুদ্ধার|এখন সিঙ্ক/u.test(text))
+        return 'Restore';
+      if (/you(?:'re|’re| are) offline|no internet(?: connection)?|waiting for (?:a )?(?:network|connection)|reconnecting|ইন্টারনেট সংযোগ নেই|অফলাইনে আছেন/u.test(text))
+        result='Offline';
+      else if (/syncing (?:your )?(?:chat|message|history)|restoring (?:your )?(?:chat|message|history)|(?:মেসেজ|বার্তা|চ্যাট) সিঙ্ক হচ্ছে/u.test(text)) {
+        if (result!=='Offline') result='Syncing';
+      } else if (result==='None' && /missing messages|history (?:is )?unavailable|messages (?:are )?unavailable|পুরোনো বার্তা পাওয়া যাচ্ছে না/u.test(text))
+        result='Unavailable';
+    }
+    // A cold start may show only a loading indicator before the transcript mounts.
+    if (!log && result==='None' && this.all('[aria-busy=true],[role=progressbar]').some(el=>
+      el.closest('main,[role=main]') && !excludeNoticeNode(el) && this.isVisible(el))) return 'Loading';
+    return result;
+  }
+  historyBusy(log) {
+    return log.matches('[aria-busy=true]') ||
+      this.all('[aria-busy=true],[role=progressbar]',log).some(node =>
+        !node.closest('blockquote,[data-quoted-message],[aria-hidden=true],[hidden],[role=separator]') &&
+        node.getClientRects().length>0);
+  }
+  sampleHistory(container, transcript = this.transcript(), boundaryOnly = false) {
     if (!transcript || !container) return { atBoundary: false, stable: false, noLoading: false };
     const reverse = this.window.getComputedStyle(container).flexDirection === 'column-reverse';
     const top = reverse ? container.clientHeight - container.scrollHeight : 0;
-    const messages = this.all(MESSAGE_LABEL, transcript).filter((node) => this.isVisible(node));
-    const first = messages.sort((a, b) => rectangle(a).top - rectangle(b).top)[0];
+    const atBoundary = Math.abs(container.scrollTop - top) <= 3;
+    const noLoading = !this.historyBusy(transcript);
+    if (boundaryOnly && !atBoundary) return { atBoundary, noLoading };
+    let first, firstTop = Infinity;
+    for (const node of this.all(MESSAGE_LABEL, transcript)) {
+      if (node.closest('[aria-hidden=true],blockquote,[data-quoted-message]') || !this.isVisible(node)) continue;
+      const y = rectangle(node).top;
+      if (y < firstTop) { first = node; firstTop = y; }
+    }
     const stamp = first
       ? parseTimestampEvidence(
           first.getAttribute('datetime') ||
@@ -383,25 +457,31 @@ export class MessengerAdapter {
         )
       : null;
     const earliestTimestamp = stamp?.precision >= 3 ? stamp : null;
-    const firstTop = rectangle(first || transcript).top;
+    if (!first) firstTop = rectangle(transcript).top;
+    const pinned = node => {
+      for(let el=node;el && el!==transcript;el=el.parentElement)
+        if (['fixed','sticky'].includes(this.window.getComputedStyle(el).position)) return true;
+      return false;
+    };
+    const outsideMessage = node => !excludeNoticeNode(node) && !node.querySelector(messageMarker);
     const headers = this.all('header,[role=banner],[role=heading],h2,h3,[role=note]', transcript).filter(
       (e) =>
         this.isVisible(e) &&
-        !e.closest(MESSAGE_LABEL + ',[role=row],[role=article]') &&
-        !e.querySelector(MESSAGE_LABEL) &&
+        outsideMessage(e) && !pinned(e) &&
         rectangle(e).bottom <= firstTop + 1,
     );
-    const head = headers.map(safeText).join(' ').slice(0, 600);
+    const head = headers.map(e=>this.noticeText(e)).join(' ').slice(0, 2400);
+    const blocked = /missing messages|sync your (?:chat|message)|history (?:is )?unavailable|restore (?:your )?(?:messages|chat|history)|enter (?:your )?pin to restore|মেসেজ পুনরুদ্ধার|বার্তা পুনরুদ্ধার|পিন দিন/i;
+    const restricted = atBoundary && this.all('header,div,section,[role=alert],[role=banner],[role=note]',transcript)
+        .some(e=>outsideMessage(e) && this.isVisible(e) && blocked.test(this.noticeText(e)));
     return {
-      atBoundary: Math.abs(container.scrollTop - top) <= 3,
-      restricted:
-        /missing messages|sync your (?:chat|message)|history (?:is )?unavailable|restore messages|মেসেজ পুনরুদ্ধার/.test(
-          head,
-        ),
-      noLoading: !transcript.querySelector('[aria-busy="true"],[role="progressbar"]'),
+      atBoundary,
+      restricted: restricted || blocked.test(head),
+      noLoading,
       earliestTimestamp,
       profileHeader: headers.some(
-        (h) => h.querySelector('img') && h.querySelector('h2,h3,[role=heading]'),
+        (h) => this.all('img',h).some(img=>!excludeNoticeNode(img) && this.isVisible(img)) &&
+          this.all('h2,h3,[role=heading]',h).some(title=>!excludeNoticeNode(title) && this.isVisible(title)),
       ),
       encryptionNotice: /end.to.end encryption|secured with end.to.end|এন্ড টু এন্ড এনক্রিপ/u.test(head),
       introduction: /started a conversation|conversation began|কথোপকথন শুরু/u.test(head),

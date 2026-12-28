@@ -20,6 +20,7 @@ var FC = (() => {
   // browser/desktop.js
   var desktop_exports = {};
   __export(desktop_exports, {
+    dispose: () => dispose,
     run: () => run
   });
 
@@ -607,39 +608,39 @@ var FC = (() => {
     };
   }
   var disabled = (e) => e && (e.disabled || e.getAttribute?.("aria-disabled") === "true");
-  async function traverse(a, word, ctx, progress) {
-    a.lastLoadStatus = "STALLED";
-    const route = a.currentConversationKey();
-    const saved = a.pending?.word === word && a.pending.route === route ? a.pending : { route, word, seen: /* @__PURE__ */ new Set() };
-    a.pending = saved;
+  async function traverse(a2, word, ctx, progress) {
+    a2.lastLoadStatus = "STALLED";
+    const route = a2.currentConversationKey();
+    const saved = a2.pending?.word === word && a2.pending.route === route ? a2.pending : { route, word, seen: /* @__PURE__ */ new Set() };
+    a2.pending = saved;
     const seen = saved.seen;
     const visited = /* @__PURE__ */ new Set();
     let best = saved.best ?? null, prior = "", idle = 0, confirm = 0, previousIndex = 0, lastTime = Infinity, direction = 0, observer, root, revision = 0, clicked = false;
     const check = () => {
       ctx.throwIfCancelled();
-      if (!a.isSameConversation(route)) throw Error("Conversation changed");
+      if (!a2.isSameConversation(route)) throw Error("Conversation changed");
     };
     const emit = (state2, visible = 0) => progress?.({ state: state2, visible, discovered: Math.max(visible, seen.size) });
-    const score = (t) => a.target ? Math.abs(t - a.target) : t;
+    const score = (t) => a2.target ? Math.abs(t - a2.target) : t;
     try {
       for (let pass = 0; pass < 1e5; pass++) {
         check();
-        const ui = a.document ? inspect(a, word) : a.inspect?.() ?? {};
+        const ui = a2.document ? inspect(a2, word) : a2.inspect?.() ?? {};
         if (ui.root !== root) {
           observer?.disconnect();
           root = ui.root;
           confirm = 0;
-          if (root && a.window.MutationObserver) {
-            observer = new a.window.MutationObserver(() => revision++);
+          if (root && a2.window.MutationObserver) {
+            observer = new a2.window.MutationObserver(() => revision++);
             observer.observe(root, { childList: true, subtree: true, characterData: true });
           }
         }
-        const rows2 = ui.missing ? [] : a.resultRows(word);
-        const pane2 = rows2.length ? a.resultPane(rows2.at(-1)) : null;
+        const rows2 = ui.missing ? [] : a2.resultRows(word);
+        const pane2 = rows2.length ? a2.resultPane(rows2.at(-1)) : null;
         let changed = false;
         if (!ui.busy && !ui.missing) {
           for (const row of rows2) {
-            const fingerprint = a.rowFingerprint(row), t = a.rowEvidence(row)?.timestamp;
+            const fingerprint = a2.rowFingerprint(row), t = a2.rowEvidence(row)?.timestamp;
             if (!seen.has(fingerprint)) {
               seen.add(fingerprint);
               changed = true;
@@ -671,12 +672,12 @@ var FC = (() => {
           confirm = 0;
         } else if (!rows2.length && ui.zero && !seen.size) {
           if (++confirm >= 3 && stable) {
-            a.lastLoadStatus = "NO_RESULTS";
+            a2.lastLoadStatus = "NO_RESULTS";
             emit("NO_RESULTS");
             return [];
           }
         } else if (!rows2.length && ui.older && ui.index > 0 && ui.index <= ui.total) {
-          const match = a.visibleTimestampEvidence(word).find((x) => x.exactMatch && x.evidence.precision >= 3);
+          const match = a2.visibleTimestampEvidence(word).find((x) => x.exactMatch && x.evidence.precision >= 3);
           if (match && stable && (!clicked || ui.index !== previousIndex)) {
             const time = match.evidence.timestamp;
             if (previousIndex) {
@@ -696,7 +697,7 @@ var FC = (() => {
               best = { time, fingerprint, nav: true, evidence: match.evidence };
             if (disabled(ui.older) || visited.size === ui.total) {
               if (visited.size === ui.total) {
-                a.lastLoadStatus = "EXHAUSTED";
+                a2.lastLoadStatus = "EXHAUSTED";
                 return [best];
               }
               break;
@@ -712,7 +713,7 @@ var FC = (() => {
             emit("VERIFYING_EXHAUSTION");
             confirm++;
             if (confirm >= 3) {
-              a.lastLoadStatus = "EXHAUSTED";
+              a2.lastLoadStatus = "EXHAUSTED";
               break;
             }
           } else confirm = 0;
@@ -732,24 +733,24 @@ var FC = (() => {
         await ctx.wait(Math.min(1200, 200 + idle * 65));
       }
       check();
-      const rows = a.resultRows(word);
-      if (!best || rows.some((r) => a.rowFingerprint(r) === best.fingerprint)) return rows;
-      const pane = rows.length && a.resultPane(rows.at(-1));
+      const rows = a2.resultRows(word);
+      if (!best || rows.some((r) => a2.rowFingerprint(r) === best.fingerprint)) return rows;
+      const pane = rows.length && a2.resultPane(rows.at(-1));
       if (pane) {
         pane.scrollTop = best.offset;
         for (let i = 0; i < 10; i++) {
           await ctx.wait(250);
           check();
-          const current = a.resultRows(word);
-          if (current.some((r) => a.rowFingerprint(r) === best.fingerprint)) return current;
+          const current = a2.resultRows(word);
+          if (current.some((r) => a2.rowFingerprint(r) === best.fingerprint)) return current;
         }
       }
-      a.lastLoadStatus = "STALLED";
+      a2.lastLoadStatus = "STALLED";
       return [];
     } finally {
       observer?.disconnect();
-      if (a.lastLoadStatus === "STALLED") saved.best = best;
-      else a.pending = null;
+      if (a2.lastLoadStatus === "STALLED") saved.best = best;
+      else a2.pending = null;
     }
   }
 
@@ -1045,11 +1046,18 @@ var FC = (() => {
     'input[placeholder="\u0995\u09A5\u09CB\u09AA\u0995\u09A5\u09A8\u09C7 \u0985\u09A8\u09C1\u09B8\u09A8\u09CD\u09A7\u09BE\u09A8 \u0995\u09B0\u09C1\u09A8"],input[aria-label="\u0995\u09A5\u09CB\u09AA\u0995\u09A5\u09A8\u09C7 \u0985\u09A8\u09C1\u09B8\u09A8\u09CD\u09A7\u09BE\u09A8 \u0995\u09B0\u09C1\u09A8"]'
   ];
   var MESSAGE_LABEL = '[aria-label*="Message sent"], [aria-label*="\u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB"],time[datetime]';
+  var messageMarker = MESSAGE_LABEL + ",[data-message-id]";
+  var noticeExclude = messageMarker + ",blockquote,[data-quoted-message],[role=article],[aria-hidden=true],[hidden],aside,nav,[role=navigation],[contenteditable],input,textarea,select,[role=textbox],script,style";
+  var excludeNoticeNode = (node) => {
+    if (node.closest(noticeExclude)) return true;
+    const row = node.closest("[role=row]");
+    return !!row && (row.matches(messageMarker) || !!row.querySelector(messageMarker));
+  };
   var safeText = (element) => normalizeText(element?.innerText || element?.textContent || "");
   var rectangle = (element) => element.getBoundingClientRect();
   var MessengerAdapter = class {
-    constructor(document2 = globalThis.document, window = globalThis.window) {
-      this.document = document2;
+    constructor(document = globalThis.document, window = globalThis.window) {
+      this.document = document;
       this.window = window;
       this.lastLoadStatus = "STALLED";
     }
@@ -1071,7 +1079,7 @@ var FC = (() => {
     transcript() {
       return this.all('[role="log"], [role="grid"]').filter(
         (node) => !node.closest("nav,[role=navigation],aside") && (node.role === "log" || node.getAttribute("role") === "log" || node.querySelector(MESSAGE_LABEL)) && this.isVisible(node) && rectangle(node).width > 180 && rectangle(node).height > 100
-      ).sort((a, b) => rectangle(b).height - rectangle(a).height)[0] || null;
+      ).sort((a2, b) => rectangle(b).height - rectangle(a2).height)[0] || null;
     }
     findSearchInput() {
       return SEARCH_SELECTORS.flatMap((selector2) => this.all(selector2)).find(
@@ -1181,7 +1189,7 @@ var FC = (() => {
           continue;
         unique.add(row);
       }
-      return [...unique].sort((a, b) => rectangle(a).top - rectangle(b).top);
+      return [...unique].sort((a2, b) => rectangle(a2).top - rectangle(b).top);
     }
     rowEvidence(row) {
       if (row?.nav) return row.evidence;
@@ -1197,7 +1205,7 @@ var FC = (() => {
       const dated = rows.map((row) => ({ row, evidence: this.rowEvidence(row) })).filter((item) => Number.isFinite(item.evidence?.timestamp));
       if (dated.length)
         return dated.sort(
-          (a, b) => (this.target ? Math.abs(a.evidence.timestamp - this.target) - Math.abs(b.evidence.timestamp - this.target) : a.evidence.timestamp - b.evidence.timestamp) || rectangle(b.row).top - rectangle(a.row).top
+          (a2, b) => (this.target ? Math.abs(a2.evidence.timestamp - this.target) - Math.abs(b.evidence.timestamp - this.target) : a2.evidence.timestamp - b.evidence.timestamp) || rectangle(b.row).top - rectangle(a2.row).top
         )[0].row;
       return rows.length === 1 ? rows[0] : null;
     }
@@ -1252,7 +1260,7 @@ var FC = (() => {
             distance: Math.abs((box.top + box.bottom - bounds.top - bounds.bottom) / 2)
           });
       }
-      return output.sort((a, b) => Number(b.exactMatch) - Number(a.exactMatch) || a.distance - b.distance);
+      return output.sort((a2, b) => Number(b.exactMatch) - Number(a2.exactMatch) || a2.distance - b.distance);
     }
     async jumpToRow(keyword, row, context, expectedEvidence, conversationKey) {
       if (row.nav) {
@@ -1306,42 +1314,105 @@ var FC = (() => {
       }
       return null;
     }
-    messageScroller() {
-      const transcript = this.transcript();
+    messageScroller(transcript = this.transcript()) {
       if (!transcript) return null;
       if (this.scroller && transcript.contains(this.scroller) && this.isVisible(this.scroller) && this.scroller.scrollHeight > this.scroller.clientHeight)
         return this.scroller;
       const candidates = [transcript, ...this.all("div", transcript)].filter(
         (node) => node.clientHeight > 100 && node.scrollHeight > node.clientHeight + 2 && /auto|scroll/u.test(this.window.getComputedStyle(node).overflowY)
       );
-      return this.scroller = candidates.sort((a, b) => b.clientHeight - a.clientHeight)[0] || transcript;
+      return this.scroller = candidates.sort((a2, b) => b.clientHeight - a2.clientHeight)[0] || transcript;
     }
-    sampleHistory(container) {
-      const transcript = this.transcript();
+    // Read only the text of visible notices. Never inspect typed credentials,
+    // form values, message bodies, quoted content or unrelated side panels.
+    noticeText(el) {
+      if (excludeNoticeNode(el)) return "";
+      const walker = this.document.createTreeWalker(el, this.window.NodeFilter.SHOW_TEXT);
+      let value = (el.getAttribute("aria-label") || "").slice(0, 2400);
+      for (let node = walker.nextNode(); node && value.length < 2400; node = walker.nextNode()) {
+        const owner = node.parentElement;
+        if (excludeNoticeNode(owner) || owner !== el && !this.isVisible(owner)) continue;
+        value += " " + node.nodeValue.slice(0, 2400 - value.length);
+      }
+      return normalizeText(value);
+    }
+    historyBlock(log) {
+      if (this.window.navigator.onLine === false) return "Offline";
+      const notice = "[role=alert],[role=status],[role=banner],[role=note],[role=dialog],[role=alertdialog]";
+      const main = log?.closest("main,[role=main]");
+      const nodes = new Set(this.all(notice));
+      if (log) {
+        for (const el of this.all("div,section,p,header,button", log)) {
+          if (!excludeNoticeNode(el) && !el.querySelector(messageMarker)) nodes.add(el);
+        }
+      }
+      let result = "None";
+      for (const el of nodes) {
+        if (excludeNoticeNode(el) || !this.isVisible(el)) continue;
+        const dialog = el.matches("[role=dialog],[role=alertdialog]");
+        if (log && !log.contains(el) && !dialog && (!main || !el.matches("[role=alert],[role=status],[role=banner]") || el.closest("main,[role=main]") !== main)) continue;
+        if (dialog && [el, ...this.all("[aria-label],[data-call-type]", el)].some((n) => !excludeNoticeNode(n) && this.isVisible(n) && (n.hasAttribute("data-call-type") || /incoming call|answer call|decline call|end call|incoming (audio|video) call|কল ধরুন|কল শেষ|ইনকামিং কল/i.test(n.getAttribute("aria-label") || ""))))
+          return "Call";
+        const actions = el.matches(notice) ? this.all("button,[role=button],[aria-label]", el).filter((n) => !excludeNoticeNode(n) && this.isVisible(n)).slice(0, 32).map((n) => this.noticeText(n).slice(0, 180)).join(" ") : "";
+        const text = this.noticeText(el) + " " + actions;
+        if (/(?:log|sign) in (?:again|to (?:messenger|facebook))|session (?:has )?expired|আবার লগ ইন|সেশন শেষ/u.test(text))
+          return "Login";
+        if (/enter (?:your )?(?:\d[ -]digit )?pin|restore (?:your )?(?:messages|chat|history)|sync now|sync your (?:chat|message)|পিন (?:দিন|লিখুন)|(?:বার্তা|মেসেজ|চ্যাট) পুনরুদ্ধার|এখন সিঙ্ক/u.test(text))
+          return "Restore";
+        if (/you(?:'re|’re| are) offline|no internet(?: connection)?|waiting for (?:a )?(?:network|connection)|reconnecting|ইন্টারনেট সংযোগ নেই|অফলাইনে আছেন/u.test(text))
+          result = "Offline";
+        else if (/syncing (?:your )?(?:chat|message|history)|restoring (?:your )?(?:chat|message|history)|(?:মেসেজ|বার্তা|চ্যাট) সিঙ্ক হচ্ছে/u.test(text)) {
+          if (result !== "Offline") result = "Syncing";
+        } else if (result === "None" && /missing messages|history (?:is )?unavailable|messages (?:are )?unavailable|পুরোনো বার্তা পাওয়া যাচ্ছে না/u.test(text))
+          result = "Unavailable";
+      }
+      if (!log && result === "None" && this.all("[aria-busy=true],[role=progressbar]").some((el) => el.closest("main,[role=main]") && !excludeNoticeNode(el) && this.isVisible(el))) return "Loading";
+      return result;
+    }
+    historyBusy(log) {
+      return log.matches("[aria-busy=true]") || this.all("[aria-busy=true],[role=progressbar]", log).some((node) => !node.closest("blockquote,[data-quoted-message],[aria-hidden=true],[hidden],[role=separator]") && node.getClientRects().length > 0);
+    }
+    sampleHistory(container, transcript = this.transcript(), boundaryOnly = false) {
       if (!transcript || !container) return { atBoundary: false, stable: false, noLoading: false };
       const reverse = this.window.getComputedStyle(container).flexDirection === "column-reverse";
       const top = reverse ? container.clientHeight - container.scrollHeight : 0;
-      const messages = this.all(MESSAGE_LABEL, transcript).filter((node) => this.isVisible(node));
-      const first = messages.sort((a, b) => rectangle(a).top - rectangle(b).top)[0];
+      const atBoundary = Math.abs(container.scrollTop - top) <= 3;
+      const noLoading = !this.historyBusy(transcript);
+      if (boundaryOnly && !atBoundary) return { atBoundary, noLoading };
+      let first, firstTop = Infinity;
+      for (const node of this.all(MESSAGE_LABEL, transcript)) {
+        if (node.closest("[aria-hidden=true],blockquote,[data-quoted-message]") || !this.isVisible(node)) continue;
+        const y = rectangle(node).top;
+        if (y < firstTop) {
+          first = node;
+          firstTop = y;
+        }
+      }
       const stamp = first ? parseTimestampEvidence(
         first.getAttribute("datetime") || (first.getAttribute("aria-label") || "").split(/ by /i, 1)[0],
         { source: "message-accessibility-label" }
       ) : null;
       const earliestTimestamp = stamp?.precision >= 3 ? stamp : null;
-      const firstTop = rectangle(first || transcript).top;
+      if (!first) firstTop = rectangle(transcript).top;
+      const pinned = (node) => {
+        for (let el = node; el && el !== transcript; el = el.parentElement)
+          if (["fixed", "sticky"].includes(this.window.getComputedStyle(el).position)) return true;
+        return false;
+      };
+      const outsideMessage = (node) => !excludeNoticeNode(node) && !node.querySelector(messageMarker);
       const headers = this.all("header,[role=banner],[role=heading],h2,h3,[role=note]", transcript).filter(
-        (e) => this.isVisible(e) && !e.closest(MESSAGE_LABEL + ",[role=row],[role=article]") && !e.querySelector(MESSAGE_LABEL) && rectangle(e).bottom <= firstTop + 1
+        (e) => this.isVisible(e) && outsideMessage(e) && !pinned(e) && rectangle(e).bottom <= firstTop + 1
       );
-      const head = headers.map(safeText).join(" ").slice(0, 600);
+      const head = headers.map((e) => this.noticeText(e)).join(" ").slice(0, 2400);
+      const blocked = /missing messages|sync your (?:chat|message)|history (?:is )?unavailable|restore (?:your )?(?:messages|chat|history)|enter (?:your )?pin to restore|মেসেজ পুনরুদ্ধার|বার্তা পুনরুদ্ধার|পিন দিন/i;
+      const restricted = atBoundary && this.all("header,div,section,[role=alert],[role=banner],[role=note]", transcript).some((e) => outsideMessage(e) && this.isVisible(e) && blocked.test(this.noticeText(e)));
       return {
-        atBoundary: Math.abs(container.scrollTop - top) <= 3,
-        restricted: /missing messages|sync your (?:chat|message)|history (?:is )?unavailable|restore messages|মেসেজ পুনরুদ্ধার/.test(
-          head
-        ),
-        noLoading: !transcript.querySelector('[aria-busy="true"],[role="progressbar"]'),
+        atBoundary,
+        restricted: restricted || blocked.test(head),
+        noLoading,
         earliestTimestamp,
         profileHeader: headers.some(
-          (h) => h.querySelector("img") && h.querySelector("h2,h3,[role=heading]")
+          (h) => this.all("img", h).some((img) => !excludeNoticeNode(img) && this.isVisible(img)) && this.all("h2,h3,[role=heading]", h).some((title) => !excludeNoticeNode(title) && this.isVisible(title))
         ),
         encryptionNotice: /end.to.end encryption|secured with end.to.end|এন্ড টু এন্ড এনক্রিপ/u.test(head),
         introduction: /started a conversation|conversation began|কথোপকথন শুরু/u.test(head)
@@ -1360,10 +1431,10 @@ var FC = (() => {
   var precisionOf = (candidate) => candidate.evidence?.precision ?? PRECISION.UNKNOWN;
   var timeOf = (candidate) => candidate.evidence?.timestamp;
   function rankCandidates(candidates) {
-    return [...candidates].filter((candidate) => Number.isFinite(timeOf(candidate))).sort((a, b) => {
-      const confidence = (confidenceWeight[b.evidence.confidence] ?? 0) - (confidenceWeight[a.evidence.confidence] ?? 0);
-      const precision = precisionOf(b) - precisionOf(a);
-      return confidence || precision || timeOf(a) - timeOf(b) || a.ordinal - b.ordinal;
+    return [...candidates].filter((candidate) => Number.isFinite(timeOf(candidate))).sort((a2, b) => {
+      const confidence = (confidenceWeight[b.evidence.confidence] ?? 0) - (confidenceWeight[a2.evidence.confidence] ?? 0);
+      const precision = precisionOf(b) - precisionOf(a2);
+      return confidence || precision || timeOf(a2) - timeOf(b) || a2.ordinal - b.ordinal;
     });
   }
   function mergeCandidate(existing, incoming) {
@@ -1768,7 +1839,7 @@ var FC = (() => {
         let bestIndex = -1;
         const saved = this.options.autoResume ? await getCheckpoint(conversationKey, this.options) : null;
         let incomplete = !!saved;
-        const remember = async (index) => this.checkpoint(
+        const remember2 = async (index) => this.checkpoint(
           {
             completed,
             bestIndex,
@@ -1798,7 +1869,7 @@ var FC = (() => {
         for (let index = saved?.pendingKeywordIndex ?? 0; index < plan.length; index += 1) {
           await ctx.wait(0);
           const item = plan[index];
-          await remember(index);
+          await remember2(index);
           await ctx.wait(0);
           this.context.throwIfCancelled();
           if (!this.adapter.isSameConversation(conversationKey))
@@ -1881,7 +1952,7 @@ var FC = (() => {
           }
           this.machine.transition(STATES.VALIDATING_RESULTS);
           if (keywordStatus === "SKIPPED") {
-            await remember(index + 1);
+            await remember2(index + 1);
             this.update({ skipped: this.skipped.size });
             continue;
           }
@@ -1913,13 +1984,13 @@ var FC = (() => {
             bestTime = best.evidence.timestamp;
             bestIndex = best.planIndex;
           }
-          await remember(index + 1);
+          await remember2(index + 1);
         }
         await ctx.wait(0);
-        const candidates = this.candidates.ranked().sort((a, b) => a.evidence.timestamp - b.evidence.timestamp);
+        const candidates = this.candidates.ranked().sort((a2, b) => a2.evidence.timestamp - b.evidence.timestamp);
         if (this.target)
           candidates.sort(
-            (a, b) => Math.abs(a.evidence.timestamp - this.target) - Math.abs(b.evidence.timestamp - this.target)
+            (a2, b) => Math.abs(a2.evidence.timestamp - this.target) - Math.abs(b.evidence.timestamp - this.target)
           );
         if (!candidates.length) {
           this.machine.transition(STATES.FAILED);
@@ -2200,12 +2271,15 @@ var FC = (() => {
   // browser/live/scan.js
   var messageLabel = '[aria-label^="Enter, \u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB"],[aria-label^="Enter, Message sent "],[aria-label^="Message sent "],[aria-label^="\u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB"]';
   var selector = "[data-message-id]," + messageLabel;
+  var ownMetadata = (n) => !n.closest("blockquote,[data-quoted-message],[aria-hidden=true],[role=separator]");
   function messageContainer(label, log) {
     if (label.hasAttribute("data-message-id")) return label;
+    const nested = [...label.querySelectorAll("[data-message-id]")].filter((n) => !n.closest("blockquote,[data-quoted-message],[role=separator]"));
+    if (nested.length) return nested.length === 1 ? nested[0] : label;
     for (let p = label.parentElement; p && p !== log; p = p.parentElement) {
       if (p.hasAttribute("data-message-id")) return p;
-      if (p.querySelectorAll(messageLabel).length !== 1) break;
-      const ids = p.querySelectorAll("[data-message-id]");
+      if ([...p.querySelectorAll(messageLabel)].filter(ownMetadata).length !== 1) break;
+      const ids = [...p.querySelectorAll("[data-message-id]")].filter(ownMetadata);
       if (ids.length === 1) return ids[0];
       if (ids.length > 1) break;
     }
@@ -2222,71 +2296,61 @@ var FC = (() => {
     if (/^(voice|voice-?message|voice-?note|audio-?message|ptt)$/.test(declared) || own("[data-voice-message], [aria-label]").some((n) => n.hasAttribute("data-voice-message") || /^(?:(?:play|pause|resume) )?(?:voice (?:message|note)|audio message)|^(?:ভয়েস|ভয়েস|অডিও) (?:মেসেজ|বার্তা)/iu.test(n.getAttribute("aria-label"))) || own("audio").length && !own("a[download]").length && declared !== "file") return "voice";
     return declared;
   }
-  function readBatch(log, gaps = []) {
+  function readBatch(log, gaps = [], reverseBox = null) {
     const marker = "[role=progressbar],[aria-busy=true]";
-    const slots = [...log.querySelectorAll(selector + "," + marker)].filter((n) => !n.parentElement?.closest(selector) && !n.closest("blockquote,[data-quoted-message],[aria-hidden=true],[role=separator]"));
-    const rows = [], visibleIds = /* @__PURE__ */ new Set(), pending = [];
+    const excluded2 = "blockquote,[data-quoted-message],[role=separator]";
+    const pairs = /* @__PURE__ */ new Map(), slots = [];
+    for (const n of log.querySelectorAll(selector + "," + marker)) {
+      if (n.closest(excluded2) || n.parentElement?.closest("[data-message-id]")) continue;
+      if (!n.dataset.messageId && n.matches(messageLabel)) {
+        const bubble = messageContainer(n, log);
+        if (bubble !== n && !bubble.closest(excluded2)) {
+          if (!n.closest("[aria-hidden=true]")) pairs.set(bubble, n);
+          continue;
+        }
+        if (n.querySelector("[data-message-id]") || n.parentElement?.closest(messageLabel)) continue;
+      } else if (!n.dataset.messageId && n.parentElement?.closest(marker)) continue;
+      slots.push(n);
+    }
+    if (reverseBox && slots.every((n) => reverseBox.contains(n))) {
+      const groups = /* @__PURE__ */ new Map();
+      for (const node of slots) {
+        let root = node;
+        while (root.parentElement && root.parentElement !== reverseBox) root = root.parentElement;
+        if (!groups.has(root)) groups.set(root, []);
+        groups.get(root).push(node);
+      }
+      slots.splice(0, slots.length, ...[...groups.values()].reverse().flat());
+    }
+    const visibleIds = /* @__PURE__ */ new Set(), pending = /* @__PURE__ */ new Set(), rows = [];
     for (const node of slots) {
       const id = node.dataset.messageId;
       const loading = node.matches(marker) || node.closest("[role=progressbar]");
-      if (loading || !node.getClientRects().length) {
-        if (id || !loading && node.matches(messageLabel) || loading && node.getClientRects().length)
-          pending.push(node);
+      const mounted = node.getClientRects().length && !node.closest("[aria-hidden=true]");
+      if (loading || !mounted) {
+        if (id || !loading && node.matches(messageLabel) || loading && mounted) pending.add(node);
         continue;
       }
-      rows.push(node);
-      if (id) visibleIds.add(id);
-    }
-    if (pending.length) {
-      const ids = slots.map((n) => n.dataset.messageId || null);
-      const seen = /* @__PURE__ */ new Set();
-      let previous = null;
-      const next = new Array(ids.length);
-      for (let i = ids.length - 1, right = null; i >= 0; i--) {
-        next[i] = right;
-        if (ids[i]) right = ids[i];
-      }
-      const hidden = new Set(pending);
-      slots.forEach((node, i) => {
-        const id = ids[i];
-        if (hidden.has(node) && (id ? !visibleIds.has(id) && !seen.has(id) : previous && next[i])) {
-          gaps.push({ left: previous, id, right: next[i] });
-          if (id) seen.add(id);
-        }
-        if (id && (!hidden.has(node) || !visibleIds.has(id))) previous = id;
-      });
-    }
-    const pairs = /* @__PURE__ */ new Map();
-    const mounted = new Set(rows);
-    for (const row of rows) {
-      if (!row.matches?.(messageLabel)) continue;
-      const bubble = messageContainer(row, log);
-      if (bubble !== row && mounted.has(bubble)) pairs.set(bubble, row);
-    }
-    const paired = new Set(pairs.values());
-    return rows.filter((n) => !paired.has(n)).map((node) => {
-      const labelled = pairs.get(node) || (node.matches?.(messageLabel) ? node : node.querySelector(messageLabel) || node);
+      const own = (selector2) => [...node.querySelectorAll(selector2)].filter(ownMetadata);
+      const labelled = pairs.get(node) || (node.matches?.(messageLabel) ? node : own(messageLabel)[0] || node);
       const label = labelled.getAttribute("aria-label") || "";
       const sender = node.getAttribute("data-sender") || label.match(/^(?:Enter,\s*)?Message sent [^\n]*? by ([^:\n]{1,100})(?::|$)/i)?.[1]?.trim() || label.match(/(?:প্রেরক|পাঠিয়েছেন|পাঠিয়েছেন)\s+([^:\n]{1,100})(?::|$)/u)?.[1]?.trim();
-      const time = node.querySelector("time[datetime]")?.dateTime || label.split(/ by /i, 1)[0];
+      const time = own("time[datetime]")[0]?.dateTime || label.split(/ by /i, 1)[0];
       const timestamp = parseTimestampEvidence(time)?.timestamp;
-      const own = (selector2) => [...node.querySelectorAll(selector2)].filter(
-        (n) => !n.closest("blockquote,[data-quoted-message],[aria-hidden=true]")
-      );
       const photos = own('img[alt="Photo" i],img[alt="\u099B\u09AC\u09BF"],img[alt^="May be an image" i],a[href*="/photo"] img');
       const photoItems = new Set(photos.map((img) => img.closest('a[href*="/photo"]') || img));
       const links = [
         ...node.matches?.("a[href]") ? [node] : [],
         ...own("a[href]")
-      ].filter((a) => !a.closest("[aria-hidden=true]")).map((a) => a.getAttribute("href") || "");
+      ].filter((a2) => !a2.closest("[aria-hidden=true]")).map((a2) => a2.getAttribute("href") || "");
       const reel = links.some((x) => isReelLink(x) || /^\/(?:share\/r|reels?)\/[\w-]+/i.test(x));
       const link = links.some(
         (x) => /^https?:\/\//i.test(x) && !/^https?:\/\/(?:\w+\.)?facebook\.com\/(?:photo|messages|profile\.php|people)(?:[.?/]|$)/i.test(
           x
         )
       );
-      const type = mediaKind(node, labelled) || (own("a[download]").length ? "file" : reel ? "reel" : links.some((h) => /\/posts\//.test(h)) ? "post" : link ? "link" : own("video").length ? "video" : own("audio").length ? "audio" : own('img[alt="Sticker"]').length ? "sticker" : photos.length ? "photo" : "text");
-      return {
+      const type = mediaKind(node, labelled) || (own("a[download]").length ? "file" : reel ? "reel" : links.some((h) => /\/posts\//.test(h)) ? "post" : own("video").length ? "video" : own("audio").length ? "audio" : own('img[alt="Sticker"]').length ? "sticker" : photos.length ? "photo" : link ? "link" : "text");
+      const record = {
         photoCount: type === "photo" ? photoItems.size : 0,
         id: node.getAttribute("data-message-id") || void 0,
         sender: node.getAttribute("data-is-self") === "true" || /^(you|আপনি)$/i.test(sender || "") ? "You" : sender,
@@ -2305,7 +2369,35 @@ var FC = (() => {
         }[type],
         content: node.innerText || label.match(/ by [^:\n]+:\s*([\s\S]*)/i)?.[1] || void 0
       };
-    });
+      if (id && !record.content?.trim() && !record.hint && /^(text|unknown)$/.test(type)) {
+        pending.add(node);
+        continue;
+      }
+      rows.push(record);
+      if (id) visibleIds.add(id);
+    }
+    if (pending.size) {
+      const seen = /* @__PURE__ */ new Set();
+      const ids = slots.map((node) => {
+        const id = node.dataset.messageId;
+        if (!id || pending.has(node) && (visibleIds.has(id) || seen.has(id))) return null;
+        seen.add(id);
+        return id;
+      });
+      let right = null, left = null;
+      const next = new Array(ids.length);
+      for (let i = ids.length - 1; i >= 0; i--) {
+        next[i] = right;
+        if (ids[i]) right = ids[i];
+      }
+      slots.forEach((node, i) => {
+        const id = ids[i];
+        if (pending.has(node) && (id || !node.dataset.messageId && left && next[i]))
+          gaps.push({ left, id, right: next[i] });
+        if (id) left = id;
+      });
+    }
+    return rows;
   }
 
   // browser/desktop.js
@@ -2313,13 +2405,79 @@ var FC = (() => {
   var changes;
   var sizes;
   var last = 0;
+  var lastMove = 0;
   var removed = [];
   var overflow = false;
+  var changedSinceRead = true;
+  var identityChanged = false;
+  var a = new MessengerAdapter();
+  var excluded = "[aria-hidden=true],blockquote,[data-quoted-message]";
+  function messageNodes(node) {
+    return [...node.querySelectorAll("[data-message-id]")].filter((n) => !n.closest(excluded));
+  }
+  function adjacentId(node, backwards) {
+    while (node && node.nodeType !== 1) node = backwards ? node.previousSibling : node.nextSibling;
+    if (!node || node.closest(excluded)) return null;
+    if (node.dataset.messageId) return node.dataset.messageId;
+    const ids = messageNodes(node);
+    return ids.length === 1 ? ids[0].dataset.messageId : null;
+  }
+  function rememberReplacement(target, oldId) {
+    if (!oldId || !observed?.contains(target) || target.parentElement?.closest("[data-message-id]")) return;
+    let row = target;
+    while (row.parentElement) {
+      const parent = row.parentElement;
+      const left = adjacentId(row.previousSibling, true), right = adjacentId(row.nextSibling, false);
+      if (left && right) {
+        remember(left, oldId, right, parent);
+        return;
+      }
+      if (left || right || parent === observed || messageNodes(parent).some((n) => n !== target)) return;
+      row = parent;
+    }
+  }
+  function remember(left, id, right, parent) {
+    if (!left || !right || !id || id === left || id === right || left === right) return;
+    if (removed.length >= 256) overflow = true;
+    else if (parent && getComputedStyle(parent).flexDirection === "column-reverse") removed.push([right, id, left]);
+    else removed.push([left, id, right]);
+  }
   function trackMedia(node, add) {
     if (node.nodeType !== 1 || !sizes) return;
     const track = (el) => add ? sizes.observe(el) : sizes.unobserve(el);
     if (node.matches("img,video,audio")) track(node);
     for (const el of node.querySelectorAll("img,video,audio")) track(el);
+  }
+  var identityAttrs = /* @__PURE__ */ new Set([
+    "data-message-id",
+    "data-message-type",
+    "data-is-self",
+    "data-sender",
+    "data-call-type",
+    "data-voice-message",
+    "data-quoted-message",
+    "data-call-duration",
+    "data-forwarded",
+    "data-edited",
+    "hidden",
+    "aria-hidden",
+    "aria-busy",
+    "role"
+  ]);
+  var rowRoot = '[data-message-id],[role=row],[aria-label*="Message sent"],[aria-label*="\u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB"],time[datetime],header,[role=banner],[role=heading],h2,h3,[role=note]';
+  var rowEvidence = rowRoot + ",[data-call-type],[data-voice-message],[data-call-duration],[data-forwarded],[data-edited],blockquote,[data-quoted-message],[role=progressbar],[aria-busy=true],img,video,audio,a[href]";
+  function affectsCount(r) {
+    if (r.type === "characterData") return !!r.target.parentElement?.closest(rowRoot);
+    const inRow = !!r.target.closest(rowRoot);
+    if (r.type === "attributes") {
+      const attr = r.attributeName;
+      if (r.oldValue === r.target.getAttribute(attr)) return false;
+      if (identityAttrs.has(attr)) return true;
+      if (inRow) return true;
+      if (attr === "aria-label") return r.target.matches(rowEvidence) || /Message sent|মেসেজ পাঠানো/.test(r.oldValue || "");
+      return (attr === "style" || attr === "class") && !!r.target.querySelector(rowEvidence);
+    }
+    return r.type === "childList" && (inRow || [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === 1 && (n.matches(rowEvidence) || n.querySelector(rowEvidence))));
   }
   function recordChanges(records) {
     if (records.length) last = performance.now();
@@ -2328,56 +2486,102 @@ var FC = (() => {
         for (const n of r.removedNodes) trackMedia(n, false);
         for (const n of r.addedNodes) trackMedia(n, true);
       }
-      if (r.type !== "childList" || !r.removedNodes.length || r.target.closest?.("blockquote,[data-quoted-message],[data-message-id]")) continue;
-      const left = r.previousSibling?.dataset?.messageId, right = r.nextSibling?.dataset?.messageId;
+      if (r.target.closest?.("blockquote,[data-quoted-message]") && r.attributeName !== "data-quoted-message") continue;
+      if (affectsCount(r)) changedSinceRead = true;
+      if (r.type === "attributes" && r.attributeName === "data-message-id" && r.oldValue !== r.target.dataset.messageId) {
+        identityChanged = true;
+        rememberReplacement(r.target, r.oldValue);
+      }
+      if (r.type !== "childList" || !r.removedNodes.length || r.target.closest?.("[data-message-id]")) continue;
+      const left = adjacentId(r.previousSibling, true), right = adjacentId(r.nextSibling, false);
       if (!left || !right) continue;
       for (const n of r.removedNodes) {
-        const id = n.dataset?.messageId;
-        if (!id || n.matches("[aria-hidden=true],[data-quoted-message],blockquote")) continue;
-        if (removed.length >= 256) {
-          overflow = true;
-          return;
+        if (n.nodeType !== 1) continue;
+        for (const el of n.dataset.messageId ? [n] : n.querySelectorAll("[data-message-id]")) {
+          if (!el.closest("[aria-hidden=true],[data-quoted-message],blockquote")) remember(left, el.dataset.messageId, right, r.target);
         }
-        removed.push([left, id, right]);
       }
     }
   }
-  function watch(log) {
-    if (observed === log) return;
+  function detach() {
     if (changes) recordChanges(changes.takeRecords());
     changes?.disconnect();
     sizes?.disconnect();
+    changes = sizes = observed = a.scroller = null;
+    changedSinceRead = true;
+    overflow = overflow || removed.length > 0;
+    removed = [];
+  }
+  function watch(log) {
+    if (observed === log) return;
+    if (observed) detach();
     observed = log;
     const mark = () => {
       last = performance.now();
     };
-    overflow = overflow || removed.length > 0;
-    removed = [];
     changes = new MutationObserver(recordChanges);
     changes.observe(log, {
       subtree: true,
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["data-message-id", "data-message-type", "aria-busy", "src", "aria-label", "href", "data-call-type", "data-voice-message", "alt", "data-sender", "aria-hidden", "hidden", "data-is-self", "download"]
+      attributeOldValue: true,
+      attributeFilter: [...identityAttrs, "aria-busy", "src", "aria-label", "href", "alt", "download", "datetime", "style", "class", "role"]
     });
     sizes = new ResizeObserver(mark);
     sizes.observe(log);
     for (const el of log.querySelectorAll("video,img,audio").values()) sizes.observe(el);
     mark();
   }
+  function dispose() {
+    detach();
+    lastMove = last = 0;
+    overflow = false;
+  }
   function run(q) {
     const here = location.href === "about:blank" ? "https://fixture.invalid/t/test" : location.href.split(/[?#]/)[0].replace(/\/$/, "");
-    if (here !== q.thread) return null;
-    const a = new MessengerAdapter();
+    if (here !== q.thread) {
+      dispose();
+      return null;
+    }
     const log = a.transcript();
-    if (!log) return null;
+    const block = a.historyBlock(log);
+    if (q.action === "guard") {
+      if (block !== "None") return block;
+      if (!log || observed !== log || !changes) return "Changed";
+      recordChanges(changes.takeRecords());
+      if (identityChanged || overflow || removed.length) return "Changed";
+      if (changedSinceRead) return "Recheck";
+      if (a.historyBusy(log)) return "Loading";
+      return "None";
+    }
+    if (q.action === "check" && (log || block !== "None")) return true;
+    if (block !== "None") {
+      if (q.action !== "observe") return false;
+      if (log && observed !== log) watch(log);
+      return {
+        route: here,
+        block,
+        rows: [],
+        transient: [],
+        gaps: [],
+        busy: true,
+        callActive: block === "Call",
+        bottom: false,
+        top: false,
+        evidence: false,
+        reverse: false
+      };
+    }
+    if (!log) {
+      if (observed) detach();
+      return null;
+    }
     if (q.action === "settled") {
       if (observed !== log) return false;
       recordChanges(changes.takeRecords());
-      return performance.now() - last >= 130;
+      return performance.now() - Math.max(last, lastMove) >= 130;
     }
-    if (q.action === "check") return true;
     if (q.action === "search") {
       const handle = "__fc" + q.handle;
       state.cursor = q.cursor;
@@ -2405,35 +2609,39 @@ var FC = (() => {
       });
       return true;
     }
-    const box = a.messageScroller();
+    const box = a.messageScroller(log);
     if (!box) return null;
     const reverse = getComputedStyle(box).flexDirection === "column-reverse";
     const range = Math.max(0, box.scrollHeight - box.clientHeight);
     const top = reverse ? -range : 0, end = reverse ? 0 : range;
     if (q.action !== "observe") {
+      if (a.historyBusy(log)) return false;
       if (q.action === "restore") {
         if (!Number.isFinite(q.position) || !Number.isFinite(q.height) || q.height <= 0 || Math.abs(box.scrollHeight - q.height) > Math.min(box.clientHeight, q.height * 0.02) || log.matches("[aria-busy=true]")) return false;
         box.scrollTop = Math.max(top, Math.min(end, q.position));
+        lastMove = performance.now();
         return true;
       }
       if (q.action === "latest") box.scrollTop = end;
       if (q.action === "careful") box.scrollTop = Math.max(top, box.scrollTop - Math.max(1, box.clientHeight * 0.16));
       if (q.action === "older") box.scrollTop = Math.max(top, box.scrollTop - Math.max(1, box.clientHeight * (performance.now() - last < 250 ? 0.32 : 0.55)));
       if (q.action === "backtrack") box.scrollTop = Math.min(end, box.scrollTop + Math.max(1, box.clientHeight * 0.27));
+      lastMove = performance.now();
       return true;
     }
     watch(log);
-    const sample = a.sampleHistory(box);
-    const callOverlay = [...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].some((dialog) => dialog.getClientRects().length && !dialog.contains(log) && (dialog.querySelector("[data-call-type]") || [dialog, ...dialog.querySelectorAll("[aria-label]")].some((n) => /incoming call|answer call|decline call|end call|incoming (audio|video) call|কল ধরুন|কল শেষ|ইনকামিং কল/i.test(n.getAttribute("aria-label") || ""))));
+    const sample = a.sampleHistory(box, log, true);
     const gaps = [];
-    const rows = readBatch(log, gaps).map((x) => {
+    const rows = readBatch(log, gaps, reverse ? box : null).map((x) => {
       const c = classifyMessageRecord(x);
       const explicit = ["photo", "video", "audio", "voice", "sticker", "gif", "file", "link", "post", "reel", "reply", "forwarded", "edited", "attachment", "audio-call", "video-call", "missed-call", "reaction", "system", "unsent", "deleted"];
       const kind = !c.countable && c.eventKind !== "system" ? c.eventKind : explicit.includes(x.type) ? x.type : x.hint ?? (c.countable ? c.kind === "text" && /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content) ? "emoji" : c.kind : c.eventKind);
       return { id: x.id, photoCount: x.photoCount, sender: x.sender, mine: x.sender === "You", time: x.timestamp ? String(x.timestamp) : null, kind, text: x.id && !q.logText ? null : x.content, media: x.media ?? x.type };
     });
     recordChanges(changes.takeRecords());
-    const busy = callOverlay || gaps.length > 0 || !sample.noLoading || log.matches("[aria-busy=true]");
+    changedSinceRead = false;
+    identityChanged = false;
+    const busy = gaps.length > 0 || !sample.noLoading || log.matches("[aria-busy=true]");
     const transient = busy ? [] : removed.splice(0);
     const lost = overflow;
     if (!busy) overflow = false;
@@ -2443,12 +2651,13 @@ var FC = (() => {
       transient,
       lost,
       gaps,
+      gapOnly: gaps.length > 0 && sample.noLoading && !log.matches("[aria-busy=true]"),
       bottom: Math.abs(box.scrollTop - end) < 3,
       top: Math.abs(box.scrollTop - top) < 3,
       evidence: !!(sample.atBoundary && sample.noLoading && !sample.restricted && sample.earliestTimestamp && (sample.profileHeader || sample.introduction)),
       position: box.scrollTop,
       height: box.scrollHeight,
-      callActive: callOverlay,
+      callActive: false,
       busy,
       reverse
     };

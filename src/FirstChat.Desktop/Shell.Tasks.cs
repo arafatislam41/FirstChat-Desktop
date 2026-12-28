@@ -274,7 +274,9 @@ public sealed partial class Shell
         try
         {
             var s=TaskSession;
-            var data = new { version="1.0.0-beta.5", s?.State, s?.Awaiting, s?.Gaps, s?.Recovered, s?.Restarts,
+            var review=s?.LastReview;
+            var data = new { version="1.0.0", s?.State, s?.Awaiting, s?.Gaps, s?.Recovered, s?.Restarts, s?.History,
+                LastReview=review==null ? null : new {review.Matched,review.Expected,review.Missing,review.Extra,Reason=review.Reason.ToString()},
                 s?.Corrections, s?.Batches, s?.Seconds, s?.Balanced, s?.Protocol, vm.Offline, vm.Suspended };
             File.WriteAllText(dialog.FileName,JsonSerializer.Serialize(data, new JsonSerializerOptions{WriteIndented=true}));
             vm.Message=L("Health report saved", "ডায়াগনস্টিক রিপোর্ট রাখা হয়েছে");

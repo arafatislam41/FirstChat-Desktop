@@ -4,12 +4,25 @@ using System.IO.Compression;
 using Microsoft.Data.Sqlite;
 namespace FirstChat.Tests;
 
-public class CoreTests : IDisposable
+public partial class CoreTests : IDisposable
 {
     const string T = "https://www.facebook.com/messages/e2ee/t/42";
     readonly string folder = Directory.CreateTempSubdirectory("fc-test-").FullName;
     string Db => Path.Combine(folder, "test.db");
-    public void Dispose() => Directory.Delete(folder, true);
+    public void Dispose()
+    {
+        // Windows may briefly hold the temporary SQLite file after disposal.
+        // Retry sharing/lock violations only, and surface any lasting lock.
+        for(int attempt=0;;attempt++)
+        {
+            try { Directory.Delete(folder,true); return; }
+            catch(IOException error) when(OperatingSystem.IsWindows() &&
+                (error.HResult & 0xffff) is 32 or 33 && attempt<5)
+            {
+                Thread.Sleep(25 << attempt);
+            }
+        }
+    }
     static Item M(int i) => new("id" + i, i % 2 == 0 ? "You" : "Example", i % 2 == 0, 1700000000000 + i * 60000L, "text", "private text");
     static Item[] Rows(int begin, int n) => Enumerable.Range(begin, n).Select(M).ToArray();
     static Frame F(int b, int n, bool bottom = false, bool top = false, bool evidence = false) => new(T, Rows(b, n), bottom, top, evidence, false, false);
@@ -333,6 +346,135 @@ public class CoreTests : IDisposable
         Assert.Equal(20,result.Total);
         Assert.Equal(0,result.Duplicates);
         Assert.Equal(0,result.Restarts);
+    }
+
+    [Theory]
+    [InlineData("role")]
+    [InlineData("event")]
+    [InlineData("sender")]
+    [InlineData("repositioned")]
+    [InlineData("kind")]
+    [InlineData("album")]
+    public async Task LastPartialViewCannotContradictAConfirmedInsertion(string conflict)
+    {
+        using var db=new Store(Db);
+        var original=Rows(0,6);
+        var keys=original.Select(x=>x.Key).ToArray();
+        var saved=db.Commit(Checkpoint.New(T) with {State="STALLED"},original,keys[..2],latest:keys[^2..]);
+        var extra=conflict=="album" ? M(7) with {Kind="photo",PhotoCount=1} : M(7) with {Kind="voice"};
+        var tip=F(3,3,true) with {Rows=[M(3),extra,M(4),M(5)]};
+        var last=conflict switch
+        {
+            "role"=>extra with {Mine=true},
+            "event"=>extra with {Kind="missed-call"},
+            "sender"=>extra with {Sender="Changed"},
+            "kind"=>extra with {Kind="reel"},
+            "album"=>extra with {PhotoCount=3},
+            _=>extra
+        };
+        var edge=F(0,4,false,true,true) with
+        {
+            Rows=conflict=="repositioned" ? [M(0),M(1),M(2),last] : [..Rows(0,4),last]
+        };
+        var transition=F(2,4) with {Rows=[M(2),M(3),extra,M(4),M(5)]};
+        var result=await new Counter(new Fake(tip,tip,transition,edge),db,Fast(),_=>{}).Run(saved,false,default);
+        Assert.Equal("STALLED",result.State);
+        Assert.Equal(6,db.Read(saved.Id)!.Total);
+        Assert.False(db.Has(saved.Id,extra.Key));
+        Assert.Equal(0,result.Recovered);
+        Assert.Equal(0,result.Voices);
+        Assert.Equal(ReviewStop.Conflict,result.LastReview?.Reason);
+        Assert.Null(result.LastReview?.Missing);
+    }
+
+    [Theory]
+    [InlineData("voice","text")]
+    [InlineData("reel","link")]
+    [InlineData("photo","photo")]
+    public async Task ClippedPreviewCannotDowngradeConfirmedMedia(string kind,string preview)
+    {
+        using var db=new Store(Db);
+        var rows=Rows(0,6);
+        var keys=rows.Select(x=>x.Key).ToArray();
+        var saved=db.Commit(Checkpoint.New(T) with {State="STALLED"},rows,keys[..2],latest:keys[^2..]);
+        var item=M(7) with {Kind=kind,PhotoCount=kind=="photo"?3:0};
+        var tip=F(3,3,true) with {Rows=[M(3),item,M(4),M(5)]};
+        var edge=F(0,4,false,true,true) with {Rows=[..Rows(0,4),item with {Kind=preview,PhotoCount=0}]};
+        var result=await new Counter(new Fake(tip,tip,edge),db,Fast(),_=>{}).Run(saved,false,default);
+        Assert.Equal("COMPLETED",result.State);
+        Assert.Equal(7,result.Total);
+        Assert.Equal(1,result.Recovered);
+        Assert.Equal(kind=="voice"?1:0,result.Voices);
+        Assert.Equal(kind=="reel"?1:0,result.Reels);
+        Assert.Equal(kind=="photo"?3:0,result.Photos);
+        Assert.True(db.MatchesTotals(result));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingRecordAtTheOldEdgeGetsBoundedStationaryReads(bool resolves)
+    {
+        using var db=new Store(Db);
+        var original=Rows(0,6);
+        var keys=original.Select(x=>x.Key).ToArray();
+        var saved=db.Commit(Checkpoint.New(T) with {State="STALLED"},original,keys[..2],latest:keys[^2..]);
+        var extra=M(7) with {Kind="voice"};
+        var partial=F(0,6,true,true,true) with {Rows=[M(0),M(1),M(3),extra,M(4),M(5)]};
+        var whole=partial with {Rows=[..Rows(0,4),extra,M(4),M(5)]};
+        var input=new Fake(partial,partial,partial,resolves?whole:partial);
+        int reads=0;
+        var cp=await new Counter(input,db,Fast(),p=>{
+            if(p.Detail.StartsWith("Rechecking saved range")) reads++;
+        }).Run(saved,false,default);
+        Assert.Equal(0,input.Moves);
+        if(resolves) Assert.Equal(6,reads);
+        else
+        {
+            Assert.InRange(reads,45,65);
+            Assert.InRange(cp.History!.WaitMs,105000,108000);
+        }
+        Assert.Equal(resolves?"COMPLETED":"STALLED",cp.State);
+        Assert.Equal(resolves?7:6,cp.Total);
+        Assert.True(db.MatchesTotals(cp));
+        if(resolves)
+        {
+            Assert.Null(cp.LastReview);
+            Assert.Equal(1,cp.Voices);
+            return;
+        }
+        var copy=Path.Combine(folder,"review.fchistory");
+        Assert.Equal(1,db.BackupHistory(copy));
+        using var restored=new Store(Path.Combine(folder,"restored.db"));
+        Assert.Equal(1,restored.RestoreHistory(copy));
+        var reopened=restored.Read(cp.Id)!;
+        Assert.Equal(new ReviewSummary(5,6,1,ReviewStop.Missing),reopened.LastReview);
+        Assert.Equal(1,reopened.LastReview!.Missing);
+        var summary=System.Text.Json.JsonSerializer.Serialize(Analytics.Compute(restored,reopened,false).Summary);
+        Assert.DoesNotContain(extra.Key,summary);
+        Assert.DoesNotContain(M(2).Key,summary);
+        Assert.DoesNotContain("private text",summary);
+        var verified=await new Counter(new Fake(whole),restored,Fast(),_=>{}).Run(reopened,false,default);
+        Assert.Equal("COMPLETED",verified.State);
+        Assert.Null(restored.Read(cp.Id)!.LastReview);
+        Assert.Equal(7,verified.Total);
+        Assert.Equal(0,verified.Duplicates);
+    }
+
+    [Fact]
+    public async Task PartialTraversalNeverCallsUnvisitedRecordsMissing()
+    {
+        using var db=new Store(Db);
+        var rows=Rows(0,20);
+        var keys=rows.Select(x=>x.Key).ToArray();
+        var saved=db.Commit(Checkpoint.New(T) with {State="STALLED"},rows,keys[..4],latest:keys[^4..]);
+        var partial=F(12,8,true);
+        var feed=new Fake(partial,partial,F(0,4));
+        var cp=await new Counter(feed,db,Fast(),_=>{}).Run(saved,false,default);
+        Assert.Equal("STALLED",cp.State);
+        Assert.Equal(new ReviewSummary(8,20,0,ReviewStop.Overlap),cp.LastReview);
+        Assert.Null(cp.LastReview!.Missing);
+        Assert.Equal(20,cp.Total);
     }
 
     [Fact]

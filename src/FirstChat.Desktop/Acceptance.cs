@@ -9,6 +9,10 @@ public static class Acceptance
         Shell? shell = null;
         try
         {
+            if(ReleaseInfo.IsUpgrade("v1.0.0",false) || ReleaseInfo.IsUpgrade("v1.0.0-beta.5",true) ||
+                ReleaseInfo.IsUpgrade("v1.0.1-beta.1",false) || !ReleaseInfo.IsUpgrade("v1.0.1",false) ||
+                !ReleaseInfo.IsUpgrade("v1.0.1-beta.1",true)) throw new Exception("Update channel");
+            Log("PASS stable version and optional beta update channel");
             string previous = Path.Combine(dir,"previous.fixture");
             if (File.Exists(previous))
             {
@@ -158,6 +162,7 @@ public static class Acceptance
             using (var db = vm.Open())
                 if (Analytics.Compute(db,mixed,false).Types.GetValueOrDefault("reply")!=2) throw new Exception("quote attribution");
             Log("PASS two-photo album, reel, preview, quoted shares, call and players");
+            await ReviewFixtures.Check(host,Log);
             vm.Last = mixed;
             await shell.CaptureProgress(dir);
             await host.FixturePage(Diagnostics.Fixture(8));
@@ -254,12 +259,19 @@ public sealed partial class Shell
         opt.Theme=1;
         Go(0); await Task.Delay(150); Capture("dashboard-review");
         if (vm.DashboardSession()?.Awaiting!=1) throw new Exception("Missing dashboard warning");
-        vm.Last=synthetic with {Rendering=null,Review=[]};
+        vm.Last=synthetic with {Rendering=null,Review=["example"],LastReview=new(1246,1248,1,ReviewStop.Missing)};
         Go(7); await Task.Delay(80);
         if (LogicalTreeHelper.FindLogicalNode(layout,"ResumeSavedScan") is not Button { IsEnabled:true } ||
-            TaskSession?.Id!=synthetic.Id || message?.Text!=StateLabel("STALLED") || quality==null || !quality.Text.Contains("Saved total held"))
+            TaskSession?.Id!=synthetic.Id || message?.Text!=StateLabel("STALLED") || quality==null || !quality.Text.Contains("Saved total held") ||
+            !quality.Text.Contains("Not seen 2") || !quality.Text.Contains("Extra IDs on hold 1"))
             throw new Exception("Stopped scan lacks a working resume action");
         Capture("saved-review");
+        opt.Bangla=true;
+        Go(7); await Task.Delay(80);
+        if(quality==null || !quality.Text.Contains("দেখা যায়নি 2") || !quality.Text.Contains("অতিরিক্ত আইডি যাচাই বাকি 1"))
+            throw new Exception("Missing Bengali review summary");
+        Capture("saved-review-bn");
+        opt.Bangla=false;
         vm.Selected="https://fixture.invalid/t/other";
         if(vm.DashboardSession()!=null) throw new Exception("Wrong selected thread");
         vm.Selected=Browser.Fixture;
