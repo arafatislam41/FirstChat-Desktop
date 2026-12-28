@@ -30,6 +30,11 @@ public static class Token
 }
 public sealed record RenderGap(string? Left, string? Id, string? Right, string? Replacement = null)
 {
+    // A clipped left neighbour can precede the oldest saved ID. Preserve
+    // its tuple without asserting membership until that endpoint returns.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Unplaced { get; init; }
+
     public RenderGap AsKeys()
     {
         static string? Key(string? id) => id switch

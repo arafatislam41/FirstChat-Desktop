@@ -103,6 +103,8 @@ internal sealed class HistoryLoading(ScanControl control, Action<HistoryBlock> n
         var reason=adapter is IHistoryGuard guard
             ? await guard.CheckHistoryAsync(thread,ct) : HistoryBlock.None;
         ct.ThrowIfCancellationRequested();
+        // Pausing cannot make a replaced transcript safe to retry.
+        if(reason is not (HistoryBlock.None or HistoryBlock.Recheck)) throw new HistoryInterrupted(reason);
         if(control.Paused)
         {
             await control.Wait(0,ct);
@@ -116,7 +118,6 @@ internal sealed class HistoryLoading(ScanControl control, Action<HistoryBlock> n
             await control.Wait(150*staleReads,ct);
             return false;
         }
-        if(reason!=HistoryBlock.None) throw new HistoryInterrupted(reason);
         staleReads=0;
         return true;
     }

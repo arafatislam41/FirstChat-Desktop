@@ -1045,13 +1045,17 @@ var FC = (() => {
     'input[aria-label="Search in conversation"]',
     'input[placeholder="\u0995\u09A5\u09CB\u09AA\u0995\u09A5\u09A8\u09C7 \u0985\u09A8\u09C1\u09B8\u09A8\u09CD\u09A7\u09BE\u09A8 \u0995\u09B0\u09C1\u09A8"],input[aria-label="\u0995\u09A5\u09CB\u09AA\u0995\u09A5\u09A8\u09C7 \u0985\u09A8\u09C1\u09B8\u09A8\u09CD\u09A7\u09BE\u09A8 \u0995\u09B0\u09C1\u09A8"]'
   ];
-  var MESSAGE_LABEL = '[aria-label*="Message sent"], [aria-label*="\u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB"],time[datetime]';
+  var labelledMessage = '[aria-label*="Message sent"], [aria-label*="\u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB"]';
+  var MESSAGE_LABEL = labelledMessage + ",time[datetime]";
   var messageMarker = MESSAGE_LABEL + ",[data-message-id]";
   var noticeExclude = messageMarker + ",blockquote,[data-quoted-message],[role=article],[aria-hidden=true],[hidden],aside,nav,[role=navigation],[contenteditable],input,textarea,select,[role=textbox],script,style";
   var excludeNoticeNode = (node) => {
     if (node.closest(noticeExclude)) return true;
     const row = node.closest("[role=row]");
-    return !!row && (row.matches(messageMarker) || !!row.querySelector(messageMarker));
+    if (!row) return false;
+    if (row.querySelector(labelledMessage + ",[data-message-id]")) return true;
+    const alert = node.closest("[role=alert],[role=status],[role=note],[role=banner]");
+    return !!row.querySelector("time[datetime]") && !(alert && row.contains(alert));
   };
   var safeText = (element) => normalizeText(element?.innerText || element?.textContent || "");
   var rectangle = (element) => element.getBoundingClientRect();
@@ -1064,11 +1068,11 @@ var FC = (() => {
     all(selector2, root = this.document) {
       return [...root.querySelectorAll(selector2)];
     }
-    isVisible(element) {
+    isVisible(element, allowBelowFold = false) {
       if (!element?.isConnected) return false;
       const box = rectangle(element);
       const style = this.window.getComputedStyle(element);
-      return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < this.window.innerHeight && box.right > 0 && box.left < this.window.innerWidth && style.visibility !== "hidden" && style.display !== "none";
+      return box.width > 0 && box.height > 0 && box.bottom > 0 && (allowBelowFold || box.top < this.window.innerHeight) && box.right > 0 && box.left < this.window.innerWidth && style.visibility !== "hidden" && style.display !== "none";
     }
     currentConversationKey() {
       return this.window.location.pathname.replace(/\/+$/u, "");
@@ -1325,13 +1329,13 @@ var FC = (() => {
     }
     // Read only the text of visible notices. Never inspect typed credentials,
     // form values, message bodies, quoted content or unrelated side panels.
-    noticeText(el) {
+    noticeText(el, allowBelowFold = false, includeLabel = true) {
       if (excludeNoticeNode(el)) return "";
       const walker = this.document.createTreeWalker(el, this.window.NodeFilter.SHOW_TEXT);
-      let value = (el.getAttribute("aria-label") || "").slice(0, 2400);
+      let value = includeLabel ? (el.getAttribute("aria-label") || "").slice(0, 2400) : "";
       for (let node = walker.nextNode(); node && value.length < 2400; node = walker.nextNode()) {
         const owner = node.parentElement;
-        if (excludeNoticeNode(owner) || owner !== el && !this.isVisible(owner)) continue;
+        if (excludeNoticeNode(owner) || owner !== el && !this.isVisible(owner, allowBelowFold)) continue;
         value += " " + node.nodeValue.slice(0, 2400 - value.length);
       }
       return normalizeText(value);
@@ -1342,7 +1346,7 @@ var FC = (() => {
       const main = log?.closest("main,[role=main]");
       const nodes = new Set(this.all(notice));
       if (log) {
-        for (const el of this.all("div,section,p,header,button", log)) {
+        for (const el of this.all("div,section,p,header,button,[role=button]", log)) {
           if (!excludeNoticeNode(el) && !el.querySelector(messageMarker)) nodes.add(el);
         }
       }
@@ -1353,7 +1357,10 @@ var FC = (() => {
         if (log && !log.contains(el) && !dialog && (!main || !el.matches("[role=alert],[role=status],[role=banner]") || el.closest("main,[role=main]") !== main)) continue;
         if (dialog && [el, ...this.all("[aria-label],[data-call-type]", el)].some((n) => !excludeNoticeNode(n) && this.isVisible(n) && (n.hasAttribute("data-call-type") || /incoming call|answer call|decline call|end call|incoming (audio|video) call|কল ধরুন|কল শেষ|ইনকামিং কল/i.test(n.getAttribute("aria-label") || ""))))
           return "Call";
-        const actions = el.matches(notice) ? this.all("button,[role=button],[aria-label]", el).filter((n) => !excludeNoticeNode(n) && this.isVisible(n)).slice(0, 32).map((n) => this.noticeText(n).slice(0, 180)).join(" ") : "";
+        const actions = el.matches(notice) ? [
+          ...this.all("button,[role=button]", el),
+          ...this.all("[aria-label]:not(button):not([role=button])", el)
+        ].filter((n) => !excludeNoticeNode(n) && this.isVisible(n, dialog)).slice(0, 32).map((n) => this.noticeText(n, dialog).slice(0, 180)).join(" ") : "";
         const text = this.noticeText(el) + " " + actions;
         if (/(?:log|sign) in (?:again|to (?:messenger|facebook))|session (?:has )?expired|আবার লগ ইন|সেশন শেষ/u.test(text))
           return "Login";
@@ -1412,7 +1419,7 @@ var FC = (() => {
         noLoading,
         earliestTimestamp,
         profileHeader: headers.some(
-          (h) => this.all("img", h).some((img) => !excludeNoticeNode(img) && this.isVisible(img)) && this.all("h2,h3,[role=heading]", h).some((title) => !excludeNoticeNode(title) && this.isVisible(title))
+          (h) => this.all("img", h).some((img) => !excludeNoticeNode(img) && this.isVisible(img)) && this.all("h2,h3,[role=heading]", h).some((title) => this.isVisible(title) && this.noticeText(title, false, false).length > 0)
         ),
         encryptionNotice: /end.to.end encryption|secured with end.to.end|এন্ড টু এন্ড এনক্রিপ/u.test(head),
         introduction: /started a conversation|conversation began|কথোপকথন শুরু/u.test(head)
@@ -2410,7 +2417,11 @@ var FC = (() => {
   var overflow = false;
   var changedSinceRead = true;
   var identityChanged = false;
+  var observedStart = false;
   var a = new MessengerAdapter();
+  function startEvidence(sample) {
+    return !!(sample.atBoundary && sample.noLoading && !sample.restricted && sample.earliestTimestamp && (sample.profileHeader || sample.introduction));
+  }
   var excluded = "[aria-hidden=true],blockquote,[data-quoted-message]";
   function messageNodes(node) {
     return [...node.querySelectorAll("[data-message-id]")].filter((n) => !n.closest(excluded));
@@ -2516,6 +2527,7 @@ var FC = (() => {
     if (observed === log) return;
     if (observed) detach();
     observed = log;
+    observedStart = false;
     const mark = () => {
       last = performance.now();
     };
@@ -2553,6 +2565,7 @@ var FC = (() => {
       if (identityChanged || overflow || removed.length) return "Changed";
       if (changedSinceRead) return "Recheck";
       if (a.historyBusy(log)) return "Loading";
+      if (observedStart && !startEvidence(a.sampleHistory(a.messageScroller(log), log, true))) return "Recheck";
       return "None";
     }
     if (q.action === "check" && (log || block !== "None")) return true;
@@ -2636,11 +2649,12 @@ var FC = (() => {
       const c = classifyMessageRecord(x);
       const explicit = ["photo", "video", "audio", "voice", "sticker", "gif", "file", "link", "post", "reel", "reply", "forwarded", "edited", "attachment", "audio-call", "video-call", "missed-call", "reaction", "system", "unsent", "deleted"];
       const kind = !c.countable && c.eventKind !== "system" ? c.eventKind : explicit.includes(x.type) ? x.type : x.hint ?? (c.countable ? c.kind === "text" && /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content) ? "emoji" : c.kind : c.eventKind);
-      return { id: x.id, photoCount: x.photoCount, sender: x.sender, mine: x.sender === "You", time: x.timestamp ? String(x.timestamp) : null, kind, text: x.id && !q.logText ? null : x.content, media: x.media ?? x.type };
+      return { id: x.id, photoCount: x.photoCount, sender: x.sender, mine: x.sender === "You", time: x.timestamp ? String(x.timestamp) : null, kind, text: q.logText ? x.content : null, media: x.media ?? x.type };
     });
     recordChanges(changes.takeRecords());
     changedSinceRead = false;
     identityChanged = false;
+    observedStart = startEvidence(sample);
     const busy = gaps.length > 0 || !sample.noLoading || log.matches("[aria-busy=true]");
     const transient = busy ? [] : removed.splice(0);
     const lost = overflow;
@@ -2654,7 +2668,7 @@ var FC = (() => {
       gapOnly: gaps.length > 0 && sample.noLoading && !log.matches("[aria-busy=true]"),
       bottom: Math.abs(box.scrollTop - end) < 3,
       top: Math.abs(box.scrollTop - top) < 3,
-      evidence: !!(sample.atBoundary && sample.noLoading && !sample.restricted && sample.earliestTimestamp && (sample.profileHeader || sample.introduction)),
+      evidence: observedStart,
       position: box.scrollTop,
       height: box.scrollHeight,
       callActive: false,

@@ -10,6 +10,10 @@ The encrypted conversation uses Messenger's existing display and recovery flow. 
 
 ## Local implementation
 
+The local branch after v1.0.0 checks each incremental Update window before moving. It merges compatible media observations for overlapping IDs and stops when sender or event evidence conflicts. A rejected final view cannot contribute proposed joins to a later saved-range proof. On startup, a clipped view containing the old cutoff can still require small moves before its left neighbour is visible.
+
+In this branch a timestamp beside an explicit grid alert does not suppress the alert. A recognized message label or ID still excludes the row. In a visible dialog the reader considers laid-out actions below the fold, prioritizing buttons over decorative labels. Before accepting a previously observed start, it checks layout-dependent evidence again. With logging off, the browser omits message text from the response for rows with and without IDs.
+
 The [local recovery tests](TESTING.md) cover changes in viewport size, a call replacing the transcript, adjacent missing rows, and multiple incomplete observations across a restart. A grid row containing recognized message metadata is excluded from notice checks. A system row can carry a recovery alert. The reader checks up to 2,400 characters of visible notice text and separately considers up to 32 visible controls in a recognized dialog or notice. It skips form fields, editable content and hidden descendants. Unrecognized markup, words outside these limits or changes outside the observed subtree can still escape detection.
 
 Changes to a row's text, structure, labels, media attributes or visibility invalidate the earlier observation. Changes to introductory text or its header can invalidate the apparent beginning of the chat. A same-transcript refresh allows three new reads with 150, 300 and 450 ms delays. Repeated changes stop safely. A replacement page or changed message ID can still stop immediately.

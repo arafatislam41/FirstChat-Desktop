@@ -18,8 +18,14 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
     readonly Dictionary<string,(int Role,string Who,bool Event,string Kind,int Photos)> expected = original.SavedIdentities(saved.Id);
     internal RenderGap[]? Outstanding { get; private set; } = saved.Rendering;
     bool InteriorKey(string key) => expected.ContainsKey(key) || durable.Contains(key) || pending.Contains(key);
-    bool InsideHistory(RenderGap gap) => gap.Left!=null && gap.Right!=null &&
+    bool InsideHistory(RenderGap gap) => gap.Id!=oldest && gap.Id!=newest &&
+        gap.Left!=null && gap.Left!=newest && gap.Right!=null && gap.Right!=oldest &&
         InteriorKey(gap.Left) && InteriorKey(gap.Right);
+    // Only a view containing the old endpoint can place a clipped gap on
+    // its older side. In that case the ordinary prepend must still prove it.
+    bool VerifyInRange(RenderGap gap) => gap.Unplaced
+        ? gap.Left==null || !earlier.Contains(gap.Left)
+        : InsideHistory(gap);
     // Propagate membership from each side independently. Adjacent slots may
     // name one another even though neither has mounted. Their order in the
     // input array is immaterial. The final proof still checks every tuple.
@@ -28,9 +34,21 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
         if(slots.Length>256) throw new CoverageException("Too many loading slots");
         int low=Array.IndexOf(keys,oldest), high=Array.IndexOf(keys,newest);
         int first=Array.FindIndex(keys,InteriorKey), last=Array.FindLastIndex(keys,InteriorKey);
-        bool walking=high>=0 || next.Count>0 && keys.Any(k=>next.ContainsKey(k) || witnesses.ContainsKey(k));
+        bool walking=high>=0 || next.Count>0 && (first>=0 || keys.Any(witnesses.ContainsKey));
         if(first<0 && !walking) return;
         int start=low>=0?low:walking?0:first, end=high>=0?high:walking?keys.Length-1:last;
+        // Even while an endpoint is unmounted, its slot bounds the range.
+        // Another gap on the far side of that slot must stay outside too.
+        foreach(var slot in slots)
+        {
+            if(low<0 && slot.Id==oldest && slot.Left!=null)
+                start=Math.Max(start,Array.IndexOf(keys,slot.Left)+1);
+            if(high<0 && slot.Id==newest && slot.Right!=null)
+            {
+                int outside=Array.IndexOf(keys,slot.Right);
+                if(outside>=0) end=Math.Min(end,outside-1);
+            }
+        }
         if(start<0 || end<start) return;
         var left=new HashSet<string>();
         var right=new HashSet<string>();
@@ -46,14 +64,24 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             changed=false;
             foreach(var slot in slots)
             {
-                if(slot.Id==null || slot.Left==null || slot.Right==null) continue;
+                if(slot.Id==null || slot.Id==oldest || slot.Id==newest || slot.Left==null || slot.Right==null) continue;
                 if(left.Contains(slot.Left)) changed|=left.Add(slot.Id);
                 if(right.Contains(slot.Right)) changed|=right.Add(slot.Id);
             }
         } while(changed);
-        foreach(var gap in slots)
+        for(int index=0;index<slots.Length;index++)
         {
-            if(gap.Left==null || gap.Right==null || !left.Contains(gap.Left) || !right.Contains(gap.Right)) continue;
+            var gap=slots[index];
+            // A missing endpoint is already mandatory. Its outside neighbour
+            // cannot be required to occur inside the saved interval.
+            if(gap.Id==oldest || gap.Id==newest || gap.Left==null || gap.Right==null ||
+                !left.Contains(gap.Left) || !right.Contains(gap.Right)) continue;
+            int pos=Array.IndexOf(keys,gap.Left);
+            if(low<0 && pos>=0 && (first<0 || pos<first))
+            {
+                slots[index]=gap with {Unplaced=true};
+                continue;
+            }
             foreach(string key in new[]{gap.Left,gap.Right})
                 if(!expected.ContainsKey(key) && durable.Add(key)) required.Add(key);
         }
@@ -93,7 +121,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
     // Virtualized windows sometimes lose the first row but still share a
     // stretch of the same timeline. Retain every observed precedence. A
     // missing link, a cycle or multiple valid orders cannot certify the range.
-    Dictionary<string,int>? UniqueOrder()
+    Dictionary<string,int>? UniqueOrder(Dictionary<string,HashSet<string>> next)
     {
         var degree=next.Keys.ToDictionary(k=>k,_=>0);
         foreach(var following in next.Values)
@@ -124,7 +152,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
     // A run of extras may be wider than the viewport. Join clipped views
     // only along a single chain with both directions and every edge repeated.
     // A simultaneous view of the endpoints with no extras contradicts it.
-    bool JoinClippedViews()
+    bool JoinClippedViews(Dictionary<string,Claim> claims,Dictionary<string,HashSet<string>> next)
     {
         var covered=claims.Values.SelectMany(c=>c.Items.Select(item=>item.Key)).ToHashSet();
         foreach(var id in required)
@@ -154,7 +182,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             if(!covered.Contains(id) || !next.ContainsKey(right) || next[left].Contains(right) ||
                 links.GetValueOrDefault((cursor,right))<2) return false;
             claims.Add(left,new(right,cluster.ToArray(),"",2));
-            next[left].Add(right);
+            next[left]=[..next[left],right];
         }
         return true;
     }
@@ -163,8 +191,17 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
     {
         if(next.Count!=expected.Count)
             return Stop(ReviewStop.Missing);
-        if(!JoinClippedViews()) return Stop(ReviewStop.Disappeared);
-        var rank=UniqueOrder();
+        // Joining clipped views proposes edges. Never turn them into original
+        // observations if the final WebView guard rejects the proposal.
+        var claims=this.claims;
+        var edges=next;
+        if(required.Count>0)
+        {
+            claims=new(this.claims);
+            edges=new(next);
+            if(!JoinClippedViews(claims,edges)) return Stop(ReviewStop.Disappeared);
+        }
+        var rank=UniqueOrder(edges);
         if(rank==null || !original.OrderMatches(saved,rank,out bool complete))
             return Stop(ReviewStop.Order);
         var additions=new Dictionary<string,Item>();
@@ -225,15 +262,13 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                 !Counter.Compatible(saved,window.Select(key=>pendingRows[key]).ToArray()))
                 return Stop(ReviewStop.Conflict);
         }
-        if(Outstanding?.Any(InsideHistory)==true)
+        if(Outstanding?.Any(VerifyInRange)==true)
         {
             // Both sightings must be between the same saved neighbours,
             // even if they were seen on different pages or before a restart.
             var proven=Extend([oldest,newest]);
-            if(Outstanding.Any(g=>InsideHistory(g) && g.Locate(proven)<0))
+            if(Outstanding.Any(g=>VerifyInRange(g) && g.Locate(proven)<0))
                 return Stop(ReviewStop.Loading);
-            var remaining=Outstanding.Where(g=>!InsideHistory(g)).ToArray();
-            Outstanding=remaining.Length==0 ? null : remaining;
         }
         string[]? OrderToSave()
         {
@@ -399,6 +434,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
         var gaps=new HashSet<RenderGap>();
         int pauseSequence=control.PauseSequence;
         string? lastEnd=null;
+        var recheckExtras=new HashSet<string>();
         async Task<bool> Retry()
         {
             if(++retries>20) return false;
@@ -430,6 +466,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                 continue;
             }
             history.ClearReason();
+            RenderGap[]? bounded=null;
             if(f.Gaps is {Length:>0})
                 f=f.ExcludeLaterGaps(newest,k=>expected.ContainsKey(k) || required.Contains(k) || pending.Contains(k));
             if(f.Gaps is {Length:>0})
@@ -438,15 +475,25 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                 var slots=f.Gaps.Select(g=>g.AsKeys()).ToArray();
                 PreserveNeighbours(slots,mounted);
                 gaps.UnionWith(slots);
+                // On a verified walk from the cutoff, a keyed right clip can
+                // use that cutoff as an upper bound, never as an adjacent ID.
+                // Keep the mounted tuple for local waits so that recovering
+                // this view does not require remounting a distant cutoff.
+                if(next.Count>0 && !mounted.Contains(newest))
+                    bounded=slots.Where(slot=>slot.Right==null && slot.Id!=null && !later.Contains(slot.Id))
+                        .Select(slot=>slot with {Right=newest}).ToArray();
             }
             if(gaps.Count>256) return Stop(ReviewStop.Loading);
-            if(gaps.Count>0 && gaps.Any(g=>InsideHistory(g) && Outstanding?.Contains(g)!=true))
+            if(gaps.Count>0)
             {
-                var held=(Outstanding ?? []).Union(gaps.Where(InsideHistory)).ToArray();
+                var held=(Outstanding ?? []).Union(gaps.Concat(bounded ?? []).Where(g=>g.Unplaced || InsideHistory(g))).ToArray();
                 if(held.Length>256) return Stop(ReviewStop.Loading);
-                Outstanding=held;
-                report(next.Count,expected.Count,durable.ToArray());
-                ct.ThrowIfCancellationRequested();
+                if(held.Length>(Outstanding?.Length ?? 0))
+                {
+                    Outstanding=held;
+                    report(next.Count,expected.Count,durable.ToArray());
+                    ct.ThrowIfCancellationRequested();
+                }
             }
             if(f.Busy || f.Gaps is {Length:>0} || f.Rows.Length==0 || f.Rows.Any(x=>!x.Event && !x.Stable))
             {
@@ -473,12 +520,14 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                 var gap=new RenderGap(trio[0],trio[1],trio[2]).AsKeys();
                 int left=Array.IndexOf(keys,gap.Left),right=Array.IndexOf(keys,gap.Right);
                 if(left<0 || right<=left || gap.Locate(keys)>=0) continue;
-                if((high>=0 && left>=high || beforeCutoff && (f.Bottom || positioned)) &&
+                if((high>=0 && left>=high || beforeCutoff) &&
                     !InteriorKey(gap.Id!) && !required.Contains(gap.Id!) &&
                     Outstanding?.Any(g=>g.Id==gap.Id || g.Replacement==gap.Id)!=true) continue;
+                RenderGap[] transient=[gap];
+                PreserveNeighbours(transient,keys);
+                gap=transient[0];
                 if(!next.ContainsKey(gap.Id!)) gaps.Add(gap);
-                PreserveNeighbours([gap],keys);
-                if(!InsideHistory(gap)) continue;
+                if(!gap.Unplaced && !InsideHistory(gap)) continue;
                 // Save these immediately, before waiting for the old row.
                 // Otherwise an interruption could silently waive one of the IDs.
                 observedSlots??=new(Outstanding ?? []);
@@ -508,8 +557,8 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             {
                 // Even a navigation frame can expose a bracketed discrepancy
                 // before the cutoff mounts. Do not lose it on the next frame.
-                int first=Array.FindIndex(keys,expected.ContainsKey);
-                int last=Array.FindLastIndex(keys,expected.ContainsKey);
+                int first=Array.FindIndex(keys,InteriorKey);
+                int last=Array.FindLastIndex(keys,InteriorKey);
                 if(first>=0 && last>first)
                 {
                     foreach(string key in keys[first..last])
@@ -520,7 +569,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                 // At a cold bottom, seeing older saved rows without the
                 // cutoff is evidence to wait. A completely newer window
                 // can instead displace the cutoff and require a short seek.
-                if(f.Top && (low>=0 || f.Bottom || positioned) || first>=0 && (f.Bottom || positioned))
+                if((f.Top || first>=0) && (f.Bottom || positioned))
                 {
                     await history.Wait(HistoryBlock.Loading,ct);
                     continue;
@@ -593,12 +642,25 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                 {
                     if(next.Count==expected.Count)
                     {
-                        var pendingSlots=Outstanding;
+                        if(!recheckExtras.IsSubsetOf(keys)) return Stop(ReviewStop.Disappeared);
                         var result=Confirm();
-                        if(result==null || await history.Guard(source,saved.Thread,ct)) return result;
+                        if(result==null) return null;
+                        // A pause or cancellation inside the guard must not
+                        // waive an extra whose two endpoints were seen apart.
+                        if(!durable.IsSupersetOf(required))
+                        {
+                            durable.UnionWith(required);
+                            report(next.Count,expected.Count,durable.ToArray());
+                        }
+                        if(await history.Guard(source,saved.Thread,ct))
+                        {
+                            var remaining=Outstanding?.Where(g=>!VerifyInRange(g)).ToArray();
+                            Outstanding=remaining is {Length:>0} ? remaining : null;
+                            return result;
+                        }
                         // The page changed or a pause intervened. Keep the
                         // obligations durable and verify the edge again in place.
-                        Outstanding=pendingSlots;
+                        recheckExtras.UnionWith(keys.Where(k=>!expected.ContainsKey(k)));
                         endReads=0;
                         lastEnd=null;
                         continue;

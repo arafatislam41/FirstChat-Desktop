@@ -7,14 +7,19 @@ const SEARCH_SELECTORS = [
   'input[aria-label="Search in conversation"]',
   'input[placeholder="কথোপকথনে অনুসন্ধান করুন"],input[aria-label="কথোপকথনে অনুসন্ধান করুন"]',
 ];
-const MESSAGE_LABEL = '[aria-label*="Message sent"], [aria-label*="মেসেজ পাঠানো"],time[datetime]';
+const labelledMessage = '[aria-label*="Message sent"], [aria-label*="মেসেজ পাঠানো"]';
+const MESSAGE_LABEL = labelledMessage + ',time[datetime]';
 const messageMarker=MESSAGE_LABEL + ',[data-message-id]';
 const noticeExclude=messageMarker + ',blockquote,[data-quoted-message],[role=article],[aria-hidden=true],[hidden],aside,nav,[role=navigation],[contenteditable],input,textarea,select,[role=textbox],script,style';
 const excludeNoticeNode=node=>{
   if (node.closest(noticeExclude)) return true;
   const row=node.closest('[role=row]');
-  // A grid can wrap an actual system notice in an unlabelled row.
-  return !!row && (row.matches(messageMarker) || !!row.querySelector(messageMarker));
+  if (!row) return false;
+  // A timestamp can also belong to a system alert. Keep ordinary dated
+  // row text and anything in a labelled or keyed message excluded.
+  if (row.querySelector(labelledMessage + ',[data-message-id]')) return true;
+  const alert=node.closest('[role=alert],[role=status],[role=note],[role=banner]');
+  return !!row.querySelector('time[datetime]') && !(alert && row.contains(alert));
 };
 const safeText = (element) => normalizeText(element?.innerText || element?.textContent || '');
 const rectangle = (element) => element.getBoundingClientRect();
@@ -28,7 +33,7 @@ export class MessengerAdapter {
   all(selector, root = this.document) {
     return [...root.querySelectorAll(selector)];
   }
-  isVisible(element) {
+  isVisible(element, allowBelowFold = false) {
     if (!element?.isConnected) return false;
     const box = rectangle(element);
     const style = this.window.getComputedStyle(element);
@@ -36,7 +41,7 @@ export class MessengerAdapter {
       box.width > 0 &&
       box.height > 0 &&
       box.bottom > 0 &&
-      box.top < this.window.innerHeight &&
+      (allowBelowFold || box.top < this.window.innerHeight) &&
       box.right > 0 &&
       box.left < this.window.innerWidth &&
       style.visibility !== 'hidden' &&
@@ -377,13 +382,13 @@ export class MessengerAdapter {
   }
   // Read only the text of visible notices. Never inspect typed credentials,
   // form values, message bodies, quoted content or unrelated side panels.
-  noticeText(el) {
+  noticeText(el, allowBelowFold = false, includeLabel = true) {
     if (excludeNoticeNode(el)) return '';
     const walker=this.document.createTreeWalker(el,this.window.NodeFilter.SHOW_TEXT);
-    let value=(el.getAttribute('aria-label')||'').slice(0,2400);
+    let value=includeLabel ? (el.getAttribute('aria-label')||'').slice(0,2400) : '';
     for(let node=walker.nextNode();node && value.length<2400;node=walker.nextNode()){
       const owner=node.parentElement;
-      if(excludeNoticeNode(owner) || (owner!==el && !this.isVisible(owner)))continue;
+      if(excludeNoticeNode(owner) || (owner!==el && !this.isVisible(owner,allowBelowFold)))continue;
       value+=' '+node.nodeValue.slice(0,2400-value.length);
     }
     return normalizeText(value);
@@ -394,7 +399,7 @@ export class MessengerAdapter {
     const main=log?.closest('main,[role=main]');
     const nodes = new Set(this.all(notice));
     if (log) {
-      for (const el of this.all('div,section,p,header,button',log)) {
+      for (const el of this.all('div,section,p,header,button,[role=button]',log)) {
         if (!excludeNoticeNode(el) && !el.querySelector(messageMarker)) nodes.add(el);
       }
     }
@@ -410,9 +415,11 @@ export class MessengerAdapter {
         /incoming call|answer call|decline call|end call|incoming (audio|video) call|কল ধরুন|কল শেষ|ইনকামিং কল/i.test(n.getAttribute('aria-label')||''))))
         return 'Call';
       // Give visible controls a separate allowance even after long explanatory copy.
-      const actions=el.matches(notice) ? this.all('button,[role=button],[aria-label]',el)
-        .filter(n=>!excludeNoticeNode(n) && this.isVisible(n)).slice(0,32)
-        .map(n=>this.noticeText(n).slice(0,180)).join(' ') : '';
+      const actions=el.matches(notice) ? [
+        ...this.all('button,[role=button]',el),
+        ...this.all('[aria-label]:not(button):not([role=button])',el)
+      ].filter(n=>!excludeNoticeNode(n) && this.isVisible(n,dialog)).slice(0,32)
+        .map(n=>this.noticeText(n,dialog).slice(0,180)).join(' ') : '';
       const text=this.noticeText(el)+' '+actions;
       if (/(?:log|sign) in (?:again|to (?:messenger|facebook))|session (?:has )?expired|আবার লগ ইন|সেশন শেষ/u.test(text))
         return 'Login';
@@ -481,7 +488,7 @@ export class MessengerAdapter {
       earliestTimestamp,
       profileHeader: headers.some(
         (h) => this.all('img',h).some(img=>!excludeNoticeNode(img) && this.isVisible(img)) &&
-          this.all('h2,h3,[role=heading]',h).some(title=>!excludeNoticeNode(title) && this.isVisible(title)),
+          this.all('h2,h3,[role=heading]',h).some(title=>this.isVisible(title) && this.noticeText(title,false,false).length>0),
       ),
       encryptionNotice: /end.to.end encryption|secured with end.to.end|এন্ড টু এন্ড এনক্রিপ/u.test(head),
       introduction: /started a conversation|conversation began|কথোপকথন শুরু/u.test(head),

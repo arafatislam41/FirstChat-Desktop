@@ -7,7 +7,12 @@ import {state} from './storage/storage-manager.js'
 let observed, changes, sizes, last=0, lastMove=0, removed=[], overflow=false
 let changedSinceRead=true
 let identityChanged=false
+let observedStart=false
 const a=new MessengerAdapter()
+function startEvidence(sample){
+  return !!(sample.atBoundary && sample.noLoading && !sample.restricted &&
+    sample.earliestTimestamp && (sample.profileHeader || sample.introduction))
+}
 const excluded='[aria-hidden=true],blockquote,[data-quoted-message]'
 function messageNodes(node){
  return [...node.querySelectorAll('[data-message-id]')].filter(n=>!n.closest(excluded))
@@ -103,6 +108,7 @@ function watch(log) {
  if(observed===log)return
  if(observed)detach()
  observed=log
+ observedStart=false
  const mark=()=>{last=performance.now()}
  changes=new MutationObserver(recordChanges)
  changes.observe(log,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
@@ -129,6 +135,9 @@ export function run(q){
     if(identityChanged || overflow || removed.length)return 'Changed'
     if(changedSinceRead)return 'Recheck'
     if(a.historyBusy(log))return 'Loading'
+    // Image decoding or a layout change can invalidate a profile header
+    // even when no observed DOM attribute changed.
+    if(observedStart && !startEvidence(a.sampleHistory(a.messageScroller(log),log,true)))return 'Recheck'
     return 'None'
  }
  if(q.action==='check' && (log||block!=='None'))return true
@@ -190,16 +199,17 @@ export function run(q){
     const c=classifyMessageRecord(x)
     const explicit=['photo','video','audio','voice','sticker','gif','file','link','post','reel','reply','forwarded','edited','attachment','audio-call','video-call','missed-call','reaction','system','unsent','deleted']
     const kind=!c.countable && c.eventKind!=='system'?c.eventKind:explicit.includes(x.type)?x.type:x.hint??(c.countable?c.kind==='text'&&/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content)?'emoji':c.kind:c.eventKind)
-    return {id:x.id,photoCount:x.photoCount,sender:x.sender,mine:x.sender==='You',time:x.timestamp?String(x.timestamp):null,kind,text:x.id&&!q.logText?null:x.content,media:x.media??x.type}
+    return {id:x.id,photoCount:x.photoCount,sender:x.sender,mine:x.sender==='You',time:x.timestamp?String(x.timestamp):null,kind,text:q.logText?x.content:null,media:x.media??x.type}
  })
  recordChanges(changes.takeRecords())
  changedSinceRead=false
  identityChanged=false
+ observedStart=startEvidence(sample)
  const busy=gaps.length>0||!sample.noLoading||log.matches('[aria-busy=true]')
  const transient=busy?[]:removed.splice(0)
  const lost=overflow
  if(!busy)overflow=false
  return {route:here,rows,transient,lost,gaps,gapOnly:gaps.length>0&&sample.noLoading&&!log.matches('[aria-busy=true]'),bottom:Math.abs(box.scrollTop-end)<3,top:Math.abs(box.scrollTop-top)<3,
- evidence:!!(sample.atBoundary&&sample.noLoading&&!sample.restricted&&sample.earliestTimestamp&&(sample.profileHeader||sample.introduction)),
+ evidence:observedStart,
  position:box.scrollTop,height:box.scrollHeight,callActive:false,busy,reverse}
 }

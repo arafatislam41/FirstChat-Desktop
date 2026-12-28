@@ -78,6 +78,10 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
         bool triedHint = false;
         double lastPosition = double.NaN, lastHeight = 0;
         var additions = new List<Item>();
+        var stagedIndex = new Dictionary<string,int>();
+        bool KnowsStartup(string key) => key==snapshotTip ||
+            cp.StartupPrefix?.Contains(key)==true || cp.StartupExtra?.Contains(key)==true ||
+            cp.Rendering?.Any(g=>g.Left==key || g.Right==key || g.Id==key || g.Replacement==key)==true;
         void Report(Stage s, string detail, int count = 0)
         {
             cp = cp with { State = s.ToString(), Seconds = start.Seconds + (long)clock.Elapsed.TotalSeconds, History=history?.Stats };
@@ -189,6 +193,21 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     if (!incremental && f.Gaps is {Length:>0})
                         f=f.ExcludeLaterGaps(cp.Latest.LastOrDefault() ?? snapshotTip,
                             key=>store.Has(cp.Id,key) || cp.Pending?.Contains(key)==true || cp.Review?.Contains(key)==true);
+                    // A disconnected arrival window cannot extend a frozen snapshot.
+                    // Wait for busy content, but do not make its IDs mandatory on disk.
+                    if(f.Gaps is {Length:>0} && !incremental &&
+                        (seeking && !inSaved || !seeking && !ready && snapshotTip!=null))
+                    {
+                        var visibleKeys=f.Rows.Where(row=>row.Stable).Select(row=>row.Key)
+                            .Concat(f.Gaps.Select(g=>g.AsKeys().Id).OfType<string>()).ToArray();
+                        bool related=seeking
+                            ? store.AnyKnown(cp.Id,visibleKeys) || visibleKeys.Any(key=>
+                                cp.Pending?.Contains(key)==true ||
+                                cp.Rendering?.Any(g=>g.Id==key || g.Replacement==key)==true)
+                            : visibleKeys.Any(KnowsStartup);
+                        if(!related)
+                            f=f with {Gaps=null};
+                    }
                     if (f.Gaps is { Length: > 0 })
                     {
                         renderedProof = null;
@@ -238,30 +257,39 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                 if (control.Paused) { stable = 0; pendingRepair = roleMismatch = null; continue; }
                 var rows = f.Rows; var keys = rows.Select(x => x.Key).ToArray();
                 // A crash can leave only a cutoff and a pending gap, with no
-                // clean startup window. Navigate before asking that gap to
-                // resolve, but stop moving as soon as any known neighbour mounts.
-                if(!ready && !seeking && !incremental && snapshotTip!=null &&
-                    (f.Bottom || locatingTip) && !keys.Contains(snapshotTip))
+                // clean startup window. A short move can expose just the cutoff
+                // with newer arrivals still displacing its older neighbours.
+                if(!ready && !seeking && !incremental && snapshotTip!=null)
                 {
-                    ResetReads();
-                    var knownStart=new HashSet<string>(cp.StartupPrefix ?? []);
-                    knownStart.UnionWith(cp.StartupExtra ?? []);
-                    foreach(var slot in cp.Rendering ?? [])
-                        foreach(var id in new[]{slot.Left,slot.Id,slot.Right,slot.Replacement})
-                            if(id!=null) knownStart.Add(id);
-                    if(f.Top || knownStart.Count==0 || keys.Any(knownStart.Contains))
-                        await history.Wait(HistoryBlock.Loading,ct);
-                    else
+                    if(!f.Bottom && !locatingTip)
                     {
-                        if(++tipProbes>250) return Finish(Stage.STALLED,"Initial message no longer visible.");
-                        if(tipProbes>=4)
-                        {
-                            locatingTip=true;
-                            await history.Move(adapter,thread,"careful",ct);
-                        }
+                        if(++idle>60) return Finish(Stage.STALLED,"Latest accessible position could not be established");
+                        ResetReads();
+                        await history.Move(adapter,thread,"latest",ct);
                         await control.Wait(control.Interval,ct);
+                        continue;
                     }
-                    continue;
+                    int tip=Array.IndexOf(keys,snapshotTip);
+                    bool clipped=tip>=0 && tip<keys.Length-1 && !f.Top &&
+                        cp.Rendering?.Any(g=>g.Left!=null && !keys.Contains(g.Left) && g.Locate(keys)<0)==true;
+                    if(tip<0 || clipped)
+                    {
+                        ResetReads();
+                        if(!clipped && (f.Top || keys.Any(KnowsStartup) ||
+                           cp.StartupPrefix==null && cp.Rendering==null && cp.StartupExtra==null))
+                            await history.Wait(HistoryBlock.Loading,ct);
+                        else
+                        {
+                            if(++tipProbes>250) return Finish(Stage.STALLED,"Initial message no longer visible.");
+                            if(tipProbes>=4 || clipped)
+                            {
+                                locatingTip=true;
+                                await history.Move(adapter,thread,"careful",ct);
+                            }
+                            await control.Wait(control.Interval,ct);
+                        }
+                        continue;
+                    }
                 }
                 if (cp.Rendering is { Length: > 0 } outstandingRows)
                 {
@@ -281,6 +309,7 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                             : keys[positions[i]..Array.IndexOf(keys,gap.Right)]).Distinct().ToArray();
                         if (store.AllKnown(cp.Id, confirmed))
                         {
+                            if(!await ReadyToSave()) continue;
                             cp = SaveEvidence(cp with { Rendering = null });
                             confirmed = [];
                         }
@@ -674,16 +703,36 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                             seekRetry = 0;
                         }
                     }
-                    int staged=additions.Count;
-                    if (incremental)
+                    bool boundary=at>=0 && (!incremental || at+1>=Math.Min(3,anchor.Length));
+                    // Staged rows can leave the DOM on the next move. Validate
+                    // each view before accepting any new rows or richer media.
+                    int firstNew=Math.Max(0,at+1);
+                    void StageUpdate()
                     {
-                        var part = at < 0 ? rows[..match.Take] : rows[(at + 1)..Math.Max(at + 1, match.Take)];
-                        if (at<0 && store.AnyKnown(cp.Id,keys))
-                            return Finish(Stage.STALLED,"Original update boundary missing. Saved count preserved.");
-                        additions.AddRange(part.Reverse());
-                        if (additions.Count > 50000) return Finish(Stage.STALLED, "Large update. Use a full recount.");
+                        foreach(var row in rows.Skip(match.Take))
+                            if(stagedIndex.TryGetValue(row.Key,out int index))
+                                additions[index]=MessageIdentityEngine.Merge([additions[index],row]);
+                        for(int i=match.Take-1;i>=firstNew;i--)
+                        {
+                            if(!stagedIndex.TryAdd(keys[i],additions.Count))
+                                throw new CoverageException("Repeated update ID");
+                            additions.Add(rows[i]);
+                        }
                     }
-                    if (at >= 0 && (!incremental || at + 1 >= Math.Min(3, anchor.Length)))
+                    if(incremental && additions.Count+Math.Max(0,match.Take-firstNew)>50000)
+                        return Finish(Stage.STALLED,"Large update. Use a full recount.");
+                    if(incremental && !boundary)
+                    {
+                        if(at<0 && store.AnyKnown(cp.Id,keys))
+                            return Finish(Stage.STALLED,"Original update boundary missing. Saved count preserved.");
+                        if(!await ReadyToSave())
+                        {
+                            if(before.Length==0) ready=false;
+                            continue;
+                        }
+                        StageUpdate();
+                    }
+                    if (boundary)
                     {
                         var savedSegment = incremental ? anchor.TakeLast(Math.Min(3, anchor.Length)).ToArray() : anchor.Take(Math.Min(anchor.Length, keys.Length - at)).ToArray();
                         int from = incremental ? at - savedSegment.Length + 1 : at;
@@ -704,7 +753,6 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                             }
                             if(!await ReadyToSave())
                             {
-                                additions.RemoveRange(staged,additions.Count-staged);
                                 if(incremental && before.Length==0) ready=false;
                                 continue;
                             }
@@ -722,19 +770,21 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                         conflictBudget = 0;
                         if (incremental)
                         {
+                            // Run potentially large SQLite checks before the last
+                            // guard. A rejected read must leave staging untouched.
+                            var updateKeys=stagedIndex.Keys.Concat(keys.Skip(firstNew).Take(Math.Max(0,match.Take-firstNew))).ToArray();
                             if (cp.Rendering != null && (confirmed.Length == 0 ||
-                                confirmed.Except(additions.Select(x => x.Key)).Any(k => !store.Has(cp.Id,k))))
+                                confirmed.Except(updateKeys).Any(k => !store.Has(cp.Id,k))))
                                 return Finish(Stage.STALLED,"Unverified update rows");
-                            if (additions.Select(x=>x.Key).Distinct().Count()!=additions.Count ||
-                                store.AnyKnown(cp.Id, additions.Select(x => x.Key).ToArray()))
+                            if (store.AnyKnown(cp.Id,updateKeys))
                                 return Finish(Stage.STALLED, "Unexpected old message after the update boundary.");
-                            // Windows arrived newest first, each in oldest-first row order.
                             if(!await ReadyToSave())
                             {
-                                additions.RemoveRange(staged,additions.Count-staged);
                                 if(before.Length==0) ready=false;
                                 continue;
                             }
+                            StageUpdate();
+                            // Windows arrived newest first, each in oldest-first row order.
                             additions.Reverse();
                             cp = store.Commit(cp with { State = "PROCESSING_MESSAGES", UpdatedOnly = true }, additions,
                                 cp.Previous, names, ct, latest, confirmed, verifiedOrder:[anchor[^1],..additions.Select(x=>x.Key)]);
@@ -815,8 +865,10 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                 }
                 // Layout changes can keep idle at zero even though no new
                 // identity arrived. They must not bypass the bounded wait.
-                if (stable==0 && (idle>=18 && !f.Evidence || f.Top && continuous>=18))
+                if (stable==0 && continuous>=18)
                 {
+                    if(!f.Top && continuous%5==0)
+                        await history.Move(adapter,thread,"careful",ct);
                     await history.Wait(HistoryBlock.Loading,ct);
                     continue;
                 }

@@ -287,6 +287,45 @@ internal static class ReviewFixtures
             log.querySelector('header').innerHTML='<h3><span aria-hidden=true>Conversation began</span>Ordinary title</h3>';
             """);
         CheckCase(!invisible.Evidence,"hidden introduction provides no proof");
+        var dated=await Observe("""
+            log.setAttribute('role','grid');
+            log.insertAdjacentHTML('afterbegin','<div role=row><time datetime="2025-01-01">January</time><div role=alert>Enter your PIN to restore your messages</div></div>');
+            """);
+        CheckCase(dated.Block==HistoryBlock.Restore && !dated.Evidence,"timestamp beside a grid restore notice");
+        var datedChat=await Observe("""
+            log.setAttribute('role','grid');
+            log.insertAdjacentHTML('afterbegin','<div role=row><time datetime="2025-01-01">January</time><div>Enter your PIN to restore your messages</div></div>');
+            """);
+        CheckCase(datedChat.Block==HistoryBlock.None,"unlabelled dated row is not a system action");
+        var roleButton=await Observe("""
+            log.insertAdjacentHTML('afterbegin','<div><span role=button aria-label="Restore your messages">Continue</span></div>');
+            """);
+        CheckCase(roleButton.Block==HistoryBlock.Restore,"role button accessible name in log");
+        var icons=await Observe("""
+            document.body.insertAdjacentHTML('afterbegin','<div role=dialog><div style="height:24px;overflow:hidden">'+'Information '.repeat(260)+'</div>'+'<span aria-label="Icon">•</span>'.repeat(40)+'<button aria-label="Sync now">OK</button></div>');
+            """);
+        CheckCase(icons.Block==HistoryBlock.Restore,"dialog actions have priority over decorative labels");
+        var offscreen=await Observe("""
+            document.body.insertAdjacentHTML('afterbegin','<div role=dialog style="height:110px;overflow:auto"><div style="height:3000px">Details</div><button><span>Enter your PIN to restore</span></button></div>');
+            """);
+        CheckCase(offscreen.Block==HistoryBlock.Restore,"action below the fold in a scrollable dialog");
+        var hiddenAction=await Observe("""
+            document.body.insertAdjacentHTML('afterbegin','<div role=dialog style="height:110px;overflow:auto">Details<button hidden>Sync now</button><button aria-hidden=true>Enter PIN</button><blockquote><button>Restore your messages</button></blockquote><button style="visibility:hidden">Enter PIN</button></div>');
+            """);
+        CheckCase(hiddenAction.Block==HistoryBlock.None,"hidden and quoted dialog actions stay excluded");
+        var blank=await Observe("""
+            log.querySelector('header').innerHTML='<img width=40 height=40 alt="Sample"><h3 style="min-height:16px"><span aria-hidden=true>Hidden</span></h3>';
+            """);
+        CheckCase(!blank.Evidence,"empty profile heading cannot establish start");
+        var avatar=await Observe("""
+            log.querySelector('header').innerHTML='<img width=40 height=40 alt="Sample"><h3>Sample</h3>';
+            """);
+        await host.View.ExecuteScriptAsync("document.styleSheets[0].insertRule('header img{display:none}',0)");
+        CheckCase(avatar.Evidence && await host.CheckHistoryAsync(Browser.Fixture,default)==HistoryBlock.Recheck,
+            "layout-only loss of profile evidence requires a fresh read");
+        var unkeyed=await Observe("r[3].removeAttribute('data-message-id')");
+        CheckCase(unkeyed.Rows.Any(row=>!row.Stable) && unkeyed.Rows.All(row=>row.Text==null),
+            "unkeyed rows stay private across the bridge");
         await CheckGuardReread(host,CheckCase);
         await CheckAdjacentSlots(host,CheckCase);
         await CheckScrollingResume(host,CheckCase);

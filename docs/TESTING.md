@@ -1,5 +1,17 @@
 # FirstChat Desktop · Windows test record
 
+## Local changes after v1.0.0 · Review 06
+
+The first 22 [new regression cases](../tests/FirstChat.Tests/Review06Tests.cs) failed against the implementation in the published tag `v1.0.0` (`c462c1e`). They include a stale incremental update after a transcript change and a clipped extra that disappeared during final validation. Six isolated WebView2 assertions also failed on that implementation. They covered recovery notices, a blank profile heading and transfer of an unkeyed row's text with logging off. The text check measured the WebView2 response in memory. It did not establish that text was written to disk.
+
+The local suite now includes 32 Review 06 cases. The additional cases include a pause in the middle of a three-window update, a right clip whose distant cutoff stays off screen and a missing boundary with no visible loading slot. The latter retains the hashed tuple across reopening. Once the oldest saved ID returns, an older tuple must still be verified before the counter adds earlier messages. A tuple inside the saved range must match the verified order.
+
+The Windows Release build passed with zero warnings and errors. All 323 .NET tests passed with no skips. Six abrupt-exit probes passed. Of 1,500 generated cases, 900 completed immediately, 400 completed after Resume and 200 stopped as intended when the route or sender conflicted. The isolated desktop acceptance run passed, including the layout-only loss of a profile image. The core assemblies matched across the application, unit tests, scenario runner and WebView2 replay builds. Rebuilding the browser bundle gave identical bytes.
+
+Five WebView2 replays returned the exact 100 expected IDs in each run. They used delays of 1.35, 2, 5 and 90 seconds, with the two-second case run in both timing modes. The separate scrolling fixture verified 48 of 48 IDs across 11 views.
+
+The fixtures use generated IDs and isolated temporary databases. They do not establish whether a particular real conversation was affected. There is no automatic deletion of conflicting evidence in older saves. A save with earlier contradictory obligations may still stop for verification. The published installer and portable archive do not contain these local changes.
+
 ## Version 1.0.0 · Windows x64
 
 ### Release packaging
