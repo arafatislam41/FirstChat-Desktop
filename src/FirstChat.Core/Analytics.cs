@@ -4,7 +4,7 @@ namespace FirstChat;
 public sealed class Analytics
 {
     public required Checkpoint Summary { get; init; }
-    public string Version => "1.0.0";
+    public string Version => "1.0.1-beta.1";
     public DateTime GeneratedUtc { get; } = DateTime.UtcNow;
     public string Coverage => Summary.PendingCount > 0 ? "Partial • unresolved IDs remain. Resume the original scan." :
         Summary.Protocol < 5 ? "Older verification rules. Recount to use the current checks." :

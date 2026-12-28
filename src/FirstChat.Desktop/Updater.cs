@@ -5,15 +5,32 @@ namespace FirstChat;
 
 public record ReleaseInfo(string Tag, string Page, string Notes, Uri Url, string Digest, long Size)
 {
-    static readonly HttpClient web = new() { Timeout = TimeSpan.FromMinutes(10), DefaultRequestHeaders = { { "User-Agent", "FirstChat-Desktop/1.0.0" } } };
+    static readonly HttpClient web = new() { Timeout = TimeSpan.FromMinutes(10), DefaultRequestHeaders = { { "User-Agent", "FirstChat-Desktop/1.0.1-beta.1" } } };
     const string Repo = "arafatislam41/FirstChat-Desktop";
     internal static bool IsUpgrade(string tag,bool includeBeta)
     {
         var match=Regex.Match(tag,@"^v(\d+\.\d+\.\d+)(?:-beta\.(\d+))?$");
         if(!match.Success || !includeBeta && match.Groups[2].Success ||
             !Version.TryParse(match.Groups[1].Value,out var candidate)) return false;
-        var current=typeof(ReleaseInfo).Assembly.GetName().Version!;
-        return candidate>new Version(current.Major,current.Minor,current.Build);
+        int? candidateBeta=match.Groups[2].Success ? int.Parse(match.Groups[2].Value) : null;
+        var info=System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(ReleaseInfo).Assembly)?.InformationalVersion ?? "";
+        var currentMatch=Regex.Match(info,@"^(\d+\.\d+\.\d+)(?:-beta\.(\d+))?");
+        Version current;
+        int? currentBeta=null;
+        if(currentMatch.Success && Version.TryParse(currentMatch.Groups[1].Value,out var parsed))
+        {
+            current=parsed;
+            if(currentMatch.Groups[2].Success) currentBeta=int.Parse(currentMatch.Groups[2].Value);
+        }
+        else
+        {
+            var asm=typeof(ReleaseInfo).Assembly.GetName().Version!;
+            current=new Version(asm.Major,asm.Minor,asm.Build);
+        }
+        int cmp=candidate.CompareTo(current);
+        if(cmp!=0) return cmp>0;
+        if(currentBeta==null) return false;
+        return candidateBeta==null || candidateBeta>currentBeta;
     }
     public static async Task<ReleaseInfo?> Check(bool beta)
     {

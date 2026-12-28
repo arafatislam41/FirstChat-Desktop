@@ -43,11 +43,38 @@ function mediaKind(node, labelled) {
 }
 // Collect evidence and rows in one synchronous read. A mounted slot without
 // a layout box is evidence of work left, never a counted message.
-export function rowHasLayout(node) {
-  return node.getClientRects().length>0 &&
-    (!node.checkVisibility || node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
+export function rowHasLayout(node, stopAt = null, cache = null) {
+  if (!node?.isConnected || node.getClientRects().length === 0) return false;
+  if (node.checkVisibility && !node.checkVisibility({checkOpacity:true, checkVisibilityCSS:true})) return false;
+  const rectOf = el => {
+    if (!cache) return el.getBoundingClientRect();
+    let r = cache.rects.get(el);
+    if (!r) { r = el.getBoundingClientRect(); cache.rects.set(el, r); }
+    return r;
+  };
+  const styleOf = el => {
+    if (!cache) return getComputedStyle(el);
+    let s = cache.styles.get(el);
+    if (!s) { s = getComputedStyle(el); cache.styles.set(el, s); }
+    return s;
+  };
+  const box = rectOf(node);
+  if (box.width <= 0 || box.height <= 0) return false;
+  for (let p = node.parentElement; p && p !== stopAt; p = p.parentElement) {
+    const s = styleOf(p);
+    if (Number(s.opacity) === 0) return false;
+    if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+    if ((s.overflowX !== 'visible' && p.clientWidth === 0) ||
+        (s.overflowY !== 'visible' && p.clientHeight === 0)) return false;
+    if (/^(hidden|clip)$/.test(s.overflowX) || /^(hidden|clip)$/.test(s.overflowY)) {
+      const rect = rectOf(p);
+      if (/^(hidden|clip)$/.test(s.overflowX) && (box.left >= rect.right || box.right <= rect.left)) return false;
+      if (/^(hidden|clip)$/.test(s.overflowY) && (box.top >= rect.bottom || box.bottom <= rect.top)) return false;
+    }
+  }
+  return true;
 }
-export function readBatch(log, gaps = [], reverseBox = null, layout = null) {
+export function readBatch(log, gaps = [], reverseBox = null, layout = null, cache = null) {
   const marker = '[role=progressbar],[aria-busy=true]';
   const excluded = 'blockquote,[data-quoted-message],[role=separator]';
   const pairs = new Map(), slots = [];
@@ -78,7 +105,7 @@ export function readBatch(log, gaps = [], reverseBox = null, layout = null) {
   for (const node of slots) {
       const id = node.dataset.messageId;
       const loading = node.matches(marker) || node.closest('[role=progressbar]');
-      const hasBox = rowHasLayout(node);
+      const hasBox = rowHasLayout(node, log, cache);
       if (layout) layout.push({node,hasBox});
       const mounted = hasBox && !node.closest('[aria-hidden=true]');
       if (loading || !mounted) {

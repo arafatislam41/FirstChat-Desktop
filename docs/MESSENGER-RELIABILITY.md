@@ -1,6 +1,6 @@
 # Messenger history loading and verification
 
-**Version 1.0.0 · verification limits.** Offline success measures behavior on supplied frames and synthetic WebView2 pages. A claim about a real Messenger conversation needs a separate, authorized comparison against an independently known interval. The tests below used synthetic data.
+**Version 1.0.1-beta.1 · verification limits.** Offline success measures behavior on supplied frames and synthetic WebView2 pages. A claim about a real Messenger conversation needs a separate, authorized comparison against an independently known interval. The tests below used synthetic data.
 
 ## What the app can observe
 

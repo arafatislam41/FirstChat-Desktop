@@ -1068,27 +1068,91 @@ var FC = (() => {
     all(selector2, root = this.document) {
       return [...root.querySelectorAll(selector2)];
     }
-    isVisible(element, allowBelowFold = false) {
+    makeCache() {
+      return { styles: /* @__PURE__ */ new Map(), rects: /* @__PURE__ */ new Map(), vis: /* @__PURE__ */ new Map(), visBelow: /* @__PURE__ */ new Map() };
+    }
+    styleOf(el, cache) {
+      if (!cache) return this.window.getComputedStyle(el);
+      let s = cache.styles.get(el);
+      if (!s) {
+        s = this.window.getComputedStyle(el);
+        cache.styles.set(el, s);
+      }
+      return s;
+    }
+    rectOf(el, cache) {
+      if (!cache) return rectangle(el);
+      let r = cache.rects.get(el);
+      if (!r) {
+        r = rectangle(el);
+        cache.rects.set(el, r);
+      }
+      return r;
+    }
+    isVisible(element, allowBelowFold = false, cache = null) {
       if (!element?.isConnected) return false;
-      const box = rectangle(element);
-      const style = this.window.getComputedStyle(element);
-      if (box.width <= 0 || box.height <= 0 || box.right <= 0 || box.left >= this.window.innerWidth || style.visibility !== "visible" || style.display === "none" || Number(style.opacity) === 0) return false;
+      const bucket = cache ? allowBelowFold ? cache.visBelow : cache.vis : null;
+      if (bucket?.has(element)) return bucket.get(element);
+      const box = this.rectOf(element, cache);
+      const style = this.styleOf(element, cache);
+      if (box.width <= 0 || box.height <= 0 || box.right <= 0 || box.left >= this.window.innerWidth || style.visibility !== "visible" || style.display === "none" || Number(style.opacity) === 0) {
+        bucket?.set(element, false);
+        return false;
+      }
       const outside = box.bottom <= 0 || box.top >= this.window.innerHeight;
-      if (outside && !allowBelowFold) return false;
+      if (outside && !allowBelowFold) {
+        bucket?.set(element, false);
+        return false;
+      }
       let scrollable = false;
+      let checkBox = box;
       for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-        const s = this.window.getComputedStyle(parent);
-        if (Number(s.opacity) === 0) return false;
+        const s = this.styleOf(parent, cache);
+        if (Number(s.opacity) === 0) {
+          bucket?.set(element, false);
+          return false;
+        }
         if (s.overflowX === "visible" && s.overflowY === "visible") continue;
-        const rect = rectangle(parent);
-        if (s.overflowX !== "visible" && parent.clientWidth === 0 || s.overflowY !== "visible" && parent.clientHeight === 0) return false;
-        if (/^(hidden|clip)$/.test(s.overflowX) && (box.left >= rect.right || box.right <= rect.left)) return false;
-        if (/^(hidden|clip)$/.test(s.overflowY) && (box.top >= rect.bottom || box.bottom <= rect.top)) return false;
-        if (allowBelowFold && /^(auto|scroll)$/.test(s.overflowY) && parent.scrollHeight > parent.clientHeight)
+        if (s.overflowX !== "visible" && parent.clientWidth === 0 || s.overflowY !== "visible" && parent.clientHeight === 0) {
+          bucket?.set(element, false);
+          return false;
+        }
+        const rect = this.rectOf(parent, cache);
+        if (/^(hidden|clip)$/.test(s.overflowX) && (checkBox.left >= rect.right || checkBox.right <= rect.left)) {
+          bucket?.set(element, false);
+          return false;
+        }
+        if (/^(hidden|clip)$/.test(s.overflowY) && (checkBox.top >= rect.bottom || checkBox.bottom <= rect.top)) {
+          bucket?.set(element, false);
+          return false;
+        }
+        if (allowBelowFold && /^(auto|scroll)$/.test(s.overflowY) && parent.scrollHeight > parent.clientHeight) {
           scrollable = true;
+          checkBox = { left: checkBox.left, right: checkBox.right, top: rect.top, bottom: rect.bottom };
+        }
         if (allowBelowFold && parent.matches("[role=dialog],[role=alertdialog]")) break;
       }
-      return !outside || scrollable;
+      const ok = !outside || scrollable;
+      bucket?.set(element, ok);
+      return ok;
+    }
+    hasLayout(node, stopAt = null, cache = null) {
+      if (!node?.isConnected || node.getClientRects().length === 0) return false;
+      if (node.checkVisibility && !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+      const box = this.rectOf(node, cache);
+      if (box.width <= 0 || box.height <= 0) return false;
+      for (let parent = node.parentElement; parent && parent !== stopAt; parent = parent.parentElement) {
+        const s = this.styleOf(parent, cache);
+        if (Number(s.opacity) === 0) return false;
+        if (s.overflowX === "visible" && s.overflowY === "visible") continue;
+        if (s.overflowX !== "visible" && parent.clientWidth === 0 || s.overflowY !== "visible" && parent.clientHeight === 0) return false;
+        if (/^(hidden|clip)$/.test(s.overflowX) || /^(hidden|clip)$/.test(s.overflowY)) {
+          const rect = this.rectOf(parent, cache);
+          if (/^(hidden|clip)$/.test(s.overflowX) && (box.left >= rect.right || box.right <= rect.left)) return false;
+          if (/^(hidden|clip)$/.test(s.overflowY) && (box.top >= rect.bottom || box.bottom <= rect.top)) return false;
+        }
+      }
+      return true;
     }
     currentConversationKey() {
       return this.window.location.pathname.replace(/\/+$/u, "");
@@ -1096,10 +1160,10 @@ var FC = (() => {
     isSameConversation(key) {
       return Boolean(key) && this.currentConversationKey() === key;
     }
-    transcript() {
+    transcript(cache = null) {
       return this.all('[role="log"], [role="grid"]').filter(
-        (node) => !node.closest("nav,[role=navigation],aside") && (node.role === "log" || node.getAttribute("role") === "log" || node.querySelector(MESSAGE_LABEL)) && this.isVisible(node) && rectangle(node).width > 180 && rectangle(node).height > 100
-      ).sort((a2, b) => rectangle(b).height - rectangle(a2).height)[0] || null;
+        (node) => !node.closest("nav,[role=navigation],aside") && (node.role === "log" || node.getAttribute("role") === "log" || node.querySelector(MESSAGE_LABEL)) && this.isVisible(node, false, cache) && this.rectOf(node, cache).width > 180 && this.rectOf(node, cache).height > 100
+      ).sort((a2, b) => this.rectOf(b, cache).height - this.rectOf(a2, cache).height)[0] || null;
     }
     findSearchInput() {
       return SEARCH_SELECTORS.flatMap((selector2) => this.all(selector2)).find(
@@ -1345,19 +1409,20 @@ var FC = (() => {
     }
     // Read only the text of visible notices. Never inspect typed credentials,
     // form values, message bodies, quoted content or unrelated side panels.
-    noticeText(el, allowBelowFold = false, includeLabel = true) {
+    noticeText(el, allowBelowFold = false, includeLabel = true, cache = null) {
       if (excludeNoticeNode(el)) return "";
       const walker = this.document.createTreeWalker(el, this.window.NodeFilter.SHOW_TEXT);
       let value = includeLabel ? (el.getAttribute("aria-label") || "").slice(0, 2400) : "";
       for (let node = walker.nextNode(); node && value.length < 2400; node = walker.nextNode()) {
         const owner = node.parentElement;
-        if (excludeNoticeNode(owner) || owner !== el && !this.isVisible(owner, allowBelowFold)) continue;
+        if (excludeNoticeNode(owner) || owner !== el && !this.isVisible(owner, allowBelowFold, cache)) continue;
         value += " " + node.nodeValue.slice(0, 2400 - value.length);
       }
       return normalizeText(value);
     }
-    historyBlock(log) {
+    historyBlock(log, cache = null) {
       if (this.window.navigator.onLine === false) return "Offline";
+      cache = cache || this.makeCache();
       const notice = "[role=alert],[role=status],[role=banner],[role=note],[role=dialog],[role=alertdialog]";
       const main = log?.closest("main,[role=main]");
       const nodes = new Set(this.all(notice));
@@ -1368,16 +1433,16 @@ var FC = (() => {
       }
       let result = "None";
       for (const el of nodes) {
-        if (excludeNoticeNode(el) || !this.isVisible(el)) continue;
+        if (excludeNoticeNode(el) || !this.isVisible(el, false, cache)) continue;
         const dialog = el.matches("[role=dialog],[role=alertdialog]");
         if (log && !log.contains(el) && !dialog && (!main || !el.matches("[role=alert],[role=status],[role=banner]") || el.closest("main,[role=main]") !== main)) continue;
-        if (dialog && [el, ...this.all("[aria-label],[data-call-type]", el)].some((n) => !excludeNoticeNode(n) && this.isVisible(n, true) && (n.hasAttribute("data-call-type") || /incoming call|answer call|decline call|end call|incoming (audio|video) call|কল ধরুন|কল শেষ|ইনকামিং কল/i.test(n.getAttribute("aria-label") || ""))))
+        if (dialog && [el, ...this.all("[aria-label],[data-call-type]", el)].some((n) => !excludeNoticeNode(n) && this.isVisible(n, true, cache) && (n.hasAttribute("data-call-type") || /incoming call|answer call|decline call|end call|incoming (audio|video) call|কল ধরুন|কল শেষ|ইনকামিং কল/i.test(n.getAttribute("aria-label") || ""))))
           return "Call";
         const actions = el.matches(notice) ? [
           ...this.all("button,[role=button]", el),
           ...this.all("[aria-label]:not(button):not([role=button])", el)
-        ].filter((n) => !excludeNoticeNode(n) && this.isVisible(n, dialog)).slice(0, 32).map((n) => this.noticeText(n, dialog).slice(0, 180)).join(" ") : "";
-        const text = this.noticeText(el, dialog) + " " + actions;
+        ].filter((n) => !excludeNoticeNode(n) && this.isVisible(n, dialog, cache)).slice(0, 32).map((n) => this.noticeText(n, dialog, true, cache).slice(0, 180)).join(" ") : "";
+        const text = this.noticeText(el, dialog, true, cache) + " " + actions;
         if (/(?:log|sign) in (?:again|to (?:messenger|facebook))|session (?:has )?expired|আবার লগ ইন|সেশন শেষ/u.test(text))
           return "Login";
         if (/enter (?:your )?(?:\d[ -]digit )?pin|restore (?:your )?(?:messages|chat|history)|sync now|sync your (?:chat|message)|পিন (?:দিন|লিখুন)|(?:বার্তা|মেসেজ|চ্যাট) পুনরুদ্ধার|এখন সিঙ্ক/u.test(text))
@@ -1389,23 +1454,24 @@ var FC = (() => {
         } else if (result === "None" && /missing messages|history (?:is )?unavailable|messages (?:are )?unavailable|পুরোনো বার্তা পাওয়া যাচ্ছে না/u.test(text))
           result = "Unavailable";
       }
-      if (!log && result === "None" && this.all("[aria-busy=true],[role=progressbar]").some((el) => el.closest("main,[role=main]") && !excludeNoticeNode(el) && this.isVisible(el))) return "Loading";
+      if (!log && result === "None" && this.all("[aria-busy=true],[role=progressbar]").some((el) => el.closest("main,[role=main]") && !excludeNoticeNode(el) && this.isVisible(el, false, cache))) return "Loading";
       return result;
     }
-    historyBusy(log) {
-      return log.matches("[aria-busy=true]") || this.all("[aria-busy=true],[role=progressbar]", log).some((node) => !node.closest("blockquote,[data-quoted-message],[aria-hidden=true],[hidden],[role=separator]") && node.getClientRects().length > 0);
+    historyBusy(log, cache = null) {
+      return log.matches("[aria-busy=true]") || this.all("[aria-busy=true],[role=progressbar]", log).some((node) => !node.closest("blockquote,[data-quoted-message],[aria-hidden=true],[hidden],[role=separator]") && this.hasLayout(node, log, cache));
     }
-    sampleHistory(container, transcript = this.transcript(), boundaryOnly = false) {
+    sampleHistory(container, transcript = this.transcript(), boundaryOnly = false, cache = null) {
       if (!transcript || !container) return { atBoundary: false, stable: false, noLoading: false };
-      const reverse = this.window.getComputedStyle(container).flexDirection === "column-reverse";
+      cache = cache || this.makeCache();
+      const reverse = this.styleOf(container, cache).flexDirection === "column-reverse";
       const top = reverse ? container.clientHeight - container.scrollHeight : 0;
       const atBoundary = Math.abs(container.scrollTop - top) <= 3;
-      const noLoading = !this.historyBusy(transcript);
+      const noLoading = !this.historyBusy(transcript, cache);
       if (boundaryOnly && !atBoundary) return { atBoundary, noLoading };
       let first, firstTop = Infinity;
       for (const node of this.all(MESSAGE_LABEL, transcript)) {
-        if (node.closest("[aria-hidden=true],blockquote,[data-quoted-message]") || !this.isVisible(node)) continue;
-        const y = rectangle(node).top;
+        if (node.closest("[aria-hidden=true],blockquote,[data-quoted-message]") || !this.isVisible(node, false, cache)) continue;
+        const y = this.rectOf(node, cache).top;
         if (y < firstTop) {
           first = node;
           firstTop = y;
@@ -1416,26 +1482,26 @@ var FC = (() => {
         { source: "message-accessibility-label" }
       ) : null;
       const earliestTimestamp = stamp?.precision >= 3 ? stamp : null;
-      if (!first) firstTop = rectangle(transcript).top;
+      if (!first) firstTop = this.rectOf(transcript, cache).top;
       const pinned = (node) => {
         for (let el = node; el && el !== transcript; el = el.parentElement)
-          if (["fixed", "sticky", "absolute"].includes(this.window.getComputedStyle(el).position)) return true;
+          if (["fixed", "sticky", "absolute"].includes(this.styleOf(el, cache).position)) return true;
         return false;
       };
       const outsideMessage = (node) => !excludeNoticeNode(node) && !node.querySelector(messageMarker);
       const headers = this.all("header,[role=banner],[role=heading],h2,h3,[role=note]", transcript).filter(
-        (e) => this.isVisible(e) && outsideMessage(e) && !pinned(e) && rectangle(e).bottom <= firstTop + 1
+        (e) => this.isVisible(e, false, cache) && outsideMessage(e) && !pinned(e) && this.rectOf(e, cache).bottom <= firstTop + 1
       );
-      const head = headers.map((e) => this.noticeText(e)).join(" ").slice(0, 2400);
+      const head = headers.map((e) => this.noticeText(e, false, true, cache)).join(" ").slice(0, 2400);
       const blocked = /missing messages|sync your (?:chat|message)|history (?:is )?unavailable|restore (?:your )?(?:messages|chat|history)|enter (?:your )?pin to restore|মেসেজ পুনরুদ্ধার|বার্তা পুনরুদ্ধার|পিন দিন/i;
-      const restricted = atBoundary && this.all("header,div,section,[role=alert],[role=banner],[role=note]", transcript).some((e) => outsideMessage(e) && this.isVisible(e) && blocked.test(this.noticeText(e)));
+      const restricted = atBoundary && this.all("header,div,section,[role=alert],[role=banner],[role=note]", transcript).some((e) => outsideMessage(e) && this.isVisible(e, false, cache) && blocked.test(this.noticeText(e, false, true, cache)));
       return {
         atBoundary,
         restricted: restricted || blocked.test(head),
         noLoading,
         earliestTimestamp,
         profileHeader: headers.some(
-          (h) => this.all("img", h).some((img) => !excludeNoticeNode(img) && this.isVisible(img)) && this.all("h2,h3,[role=heading]", h).some((title) => this.isVisible(title) && this.noticeText(title, false, false).length > 0)
+          (h) => this.all("img", h).some((img) => !excludeNoticeNode(img) && this.isVisible(img, false, cache)) && this.all("h2,h3,[role=heading]", h).some((title) => this.isVisible(title, false, cache) && this.noticeText(title, false, false, cache).length > 0)
         ),
         encryptionNotice: /end.to.end encryption|secured with end.to.end|এন্ড টু এন্ড এনক্রিপ/u.test(head),
         introduction: /started a conversation|conversation began|কথোপকথন শুরু/u.test(head)
@@ -2319,10 +2385,43 @@ var FC = (() => {
     if (/^(voice|voice-?message|voice-?note|audio-?message|ptt)$/.test(declared) || own("[data-voice-message], [aria-label]").some((n) => n.hasAttribute("data-voice-message") || /^(?:(?:play|pause|resume) )?(?:voice (?:message|note)|audio message)|^(?:ভয়েস|ভয়েস|অডিও) (?:মেসেজ|বার্তা)/iu.test(n.getAttribute("aria-label"))) || own("audio").length && !own("a[download]").length && declared !== "file") return "voice";
     return declared;
   }
-  function rowHasLayout(node) {
-    return node.getClientRects().length > 0 && (!node.checkVisibility || node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
+  function rowHasLayout(node, stopAt = null, cache = null) {
+    if (!node?.isConnected || node.getClientRects().length === 0) return false;
+    if (node.checkVisibility && !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    const rectOf = (el) => {
+      if (!cache) return el.getBoundingClientRect();
+      let r = cache.rects.get(el);
+      if (!r) {
+        r = el.getBoundingClientRect();
+        cache.rects.set(el, r);
+      }
+      return r;
+    };
+    const styleOf = (el) => {
+      if (!cache) return getComputedStyle(el);
+      let s = cache.styles.get(el);
+      if (!s) {
+        s = getComputedStyle(el);
+        cache.styles.set(el, s);
+      }
+      return s;
+    };
+    const box = rectOf(node);
+    if (box.width <= 0 || box.height <= 0) return false;
+    for (let p = node.parentElement; p && p !== stopAt; p = p.parentElement) {
+      const s = styleOf(p);
+      if (Number(s.opacity) === 0) return false;
+      if (s.overflowX === "visible" && s.overflowY === "visible") continue;
+      if (s.overflowX !== "visible" && p.clientWidth === 0 || s.overflowY !== "visible" && p.clientHeight === 0) return false;
+      if (/^(hidden|clip)$/.test(s.overflowX) || /^(hidden|clip)$/.test(s.overflowY)) {
+        const rect = rectOf(p);
+        if (/^(hidden|clip)$/.test(s.overflowX) && (box.left >= rect.right || box.right <= rect.left)) return false;
+        if (/^(hidden|clip)$/.test(s.overflowY) && (box.top >= rect.bottom || box.bottom <= rect.top)) return false;
+      }
+    }
+    return true;
   }
-  function readBatch(log, gaps = [], reverseBox = null, layout = null) {
+  function readBatch(log, gaps = [], reverseBox = null, layout = null, cache = null) {
     const marker = "[role=progressbar],[aria-busy=true]";
     const excluded2 = "blockquote,[data-quoted-message],[role=separator]";
     const pairs = /* @__PURE__ */ new Map(), slots = [];
@@ -2352,7 +2451,7 @@ var FC = (() => {
     for (const node of slots) {
       const id = node.dataset.messageId;
       const loading = node.matches(marker) || node.closest("[role=progressbar]");
-      const hasBox = rowHasLayout(node);
+      const hasBox = rowHasLayout(node, log, cache);
       if (layout) layout.push({ node, hasBox });
       const mounted = hasBox && !node.closest("[aria-hidden=true]");
       if (loading || !mounted) {
@@ -2579,17 +2678,18 @@ var FC = (() => {
       dispose();
       return null;
     }
-    const log = a.transcript();
-    const block = a.historyBlock(log);
+    const cache = a.makeCache();
+    const log = a.transcript(cache);
+    const block = a.historyBlock(log, cache);
     if (q.action === "guard") {
       if (block !== "None") return block;
       if (!log || observed !== log || !changes) return "Changed";
       recordChanges(changes.takeRecords());
       if (identityChanged || overflow || removed.length) return "Changed";
       if (changedSinceRead) return "Recheck";
-      if (a.historyBusy(log)) return "Loading";
-      if (observedLayout.some(({ node, hasBox }) => rowHasLayout(node) !== hasBox)) return "Recheck";
-      if (observedStart && !startEvidence(a.sampleHistory(a.messageScroller(log), log, true))) return "Recheck";
+      if (a.historyBusy(log, cache)) return "Loading";
+      if (observedLayout.some(({ node, hasBox }) => rowHasLayout(node, log, cache) !== hasBox)) return "Recheck";
+      if (observedStart && !startEvidence(a.sampleHistory(a.messageScroller(log), log, true, cache))) return "Recheck";
       return "None";
     }
     if (q.action === "check" && (log || block !== "None")) return true;
@@ -2648,11 +2748,11 @@ var FC = (() => {
     }
     const box = a.messageScroller(log);
     if (!box) return null;
-    const reverse = getComputedStyle(box).flexDirection === "column-reverse";
+    const reverse = a.styleOf(box, cache).flexDirection === "column-reverse";
     const range = Math.max(0, box.scrollHeight - box.clientHeight);
     const top = reverse ? -range : 0, end = reverse ? 0 : range;
     if (q.action !== "observe") {
-      if (a.historyBusy(log)) return false;
+      if (a.historyBusy(log, cache)) return false;
       if (q.action === "restore") {
         if (!Number.isFinite(q.position) || !Number.isFinite(q.height) || q.height <= 0 || Math.abs(box.scrollHeight - q.height) > Math.min(box.clientHeight, q.height * 0.02) || log.matches("[aria-busy=true]")) return false;
         box.scrollTop = Math.max(top, Math.min(end, q.position));
@@ -2667,10 +2767,10 @@ var FC = (() => {
       return true;
     }
     watch(log);
-    const sample = a.sampleHistory(box, log, true);
+    const sample = a.sampleHistory(box, log, true, cache);
     const gaps = [];
     observedLayout = [];
-    const rows = readBatch(log, gaps, reverse ? box : null, observedLayout).map((x) => {
+    const rows = readBatch(log, gaps, reverse ? box : null, observedLayout, cache).map((x) => {
       const c = classifyMessageRecord(x);
       const explicit = ["photo", "video", "audio", "voice", "sticker", "gif", "file", "link", "post", "reel", "reply", "forwarded", "edited", "attachment", "audio-call", "video-call", "missed-call", "reaction", "system", "unsent", "deleted"];
       const kind = !c.countable && c.eventKind !== "system" ? c.eventKind : explicit.includes(x.type) ? x.type : x.hint ?? (c.countable ? c.kind === "text" && /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content) ? "emoji" : c.kind : c.eventKind);

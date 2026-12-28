@@ -1,5 +1,11 @@
 # FirstChat Desktop · Windows test record
 
+## Version 1.0.1-beta.1 · Review 08 and prerelease packaging
+
+All 25 new [Review 08 recovery cases](../tests/FirstChat.Tests/Review08Tests.cs) and the expanded WebView2 assertions in `ReviewFixtures` pass on the versioned `1.0.1-beta.1` Release build (`0` warnings, `0` errors). The full offline suite passed **381 .NET tests** with zero skips, all **7 abrupt-exit WAL probes**, **1,500 deterministic generated scenarios** (`1,300` completed including `400` resumed, `600` safe stops, `200` expected conflict stops), the **delayed WebView2 replay regression** (`PASS harness`, all `100/100` exact IDs across `1.35 s`, `2 s` normal/fast, and `5 s` delays plus jump and late-insertion checks), and the **isolated synthetic WebView2 self-test** (including clipped scrollable modals, dormant progressbars, and deep-tree style reads `observe=641`, `guard=645` within the `< 3000` budget).
+
+No live Messenger conversation, personal profile, or real user database was accessed. Upgrading an older `v1.0.0` checkpoint with disconnected post-cutoff obligations preserves its original total, `Rendering`, and `OrderWindows`, and advises keeping the partial result and recounting separately.
+
 ## Local changes after v1.0.0 · Review 07
 
 On the Review 06 baseline (`4cb346b`), 21 of the first 23 new counter assertions failed. Four cases reopened an incomplete checkpoint as completed. In another test the result was correct but an unnecessary wait was charged. Thirteen new WebView2 checks also failed, including a stylesheet-only row disappearance and missed recovery and call notices.

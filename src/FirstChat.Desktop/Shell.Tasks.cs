@@ -275,7 +275,7 @@ public sealed partial class Shell
         {
             var s=TaskSession;
             var review=s?.LastReview;
-            var data = new { version="1.0.0", s?.State, s?.Awaiting, s?.Gaps, s?.Recovered, s?.Restarts, s?.History,
+            var data = new { version="1.0.1-beta.1", s?.State, s?.Awaiting, s?.Gaps, s?.Recovered, s?.Restarts, s?.History,
                 LastReview=review==null ? null : new {review.Matched,review.Expected,review.Missing,review.Extra,Reason=review.Reason.ToString()},
                 s?.Corrections, s?.Batches, s?.Seconds, s?.Balanced, s?.Protocol, vm.Offline, vm.Suspended };
             File.WriteAllText(dialog.FileName,JsonSerializer.Serialize(data, new JsonSerializerOptions{WriteIndented=true}));

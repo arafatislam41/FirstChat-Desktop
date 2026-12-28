@@ -85,7 +85,7 @@ public sealed partial class Shell : Window
         page = index; dark = SystemParameters.HighContrast ? SystemColors.WindowColor.R < 120 : opt.Theme == 2 || opt.Theme == 0 && Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is int v && v == 0;
         Background = layout.Background = Bg; layout.Children.Clear(); layout.ColumnDefinitions.Clear(); layout.ColumnDefinitions.Add(new() { Width = new GridLength(224) }); layout.ColumnDefinitions.Add(new());
         var nav = new StackPanel { Margin = new(13, 20, 13, 18) };
-        var brand = Row(new Image { Source = new BitmapImage(new Uri("pack://application:,,,/Brand.png")), Width = 40, Height = 40, Margin = new(4, 1, 10, 0) }, Stack(T("FirstChat", 20, Brushes.White, true), T("DESKTOP   /   v1.0.0", 10, Ink("#87D9D2"), true)));
+        var brand = Row(new Image { Source = new BitmapImage(new Uri("pack://application:,,,/Brand.png")), Width = 40, Height = 40, Margin = new(4, 1, 10, 0) }, Stack(T("FirstChat", 20, Brushes.White, true), T("DESKTOP   /   v1.0.1-beta.1", 10, Ink("#87D9D2"), true)));
         brand.Margin = new(3, 0, 0, 16); nav.Children.Add(brand);
         for (int i = 0; i < titles.Length; i++)
         {
@@ -206,6 +206,7 @@ public sealed partial class Shell : Window
             "Saved order could not be proven. Keep this result and recount separately." => L(parts[1],"বার্তার ক্রম নিশ্চিত হয়নি। আগের ফল রেখে আলাদা গণনা করুন।"),
             "Message evidence conflicts. The original total was preserved." => L("Saved records conflict. Keep this result and recount separately.","বার্তার তথ্য মিলছে না। আগের ফল রেখে আলাদা গণনা করুন।"),
             "Saved evidence extends beyond the cutoff. Keep this result and recount separately." => L(parts[1],"সেভের শেষ সীমার পরেও যাচাই বাকি আছে। আগের ফল রেখে আলাদা গণনা করুন।"),
+            "Uncommitted message rows" => L("Uncommitted loading rows remain. Keep this result and recount separately.","লোড হওয়া কিছু বার্তা সেভ হয়নি। আগের ফল রেখে আলাদা গণনা করুন।"),
             "Saved history differs. Retry this scan or run a separate recount." => L(parts[1],"আগের সব রেকর্ড মেলেনি। আবার যাচাই করুন অথবা আলাদা গণনা শুরু করুন।"),
             "Waiting for missing message rows" => L(parts[1],"অসম্পূর্ণ বার্তা লোড হওয়ার অপেক্ষা চলছে"),
             "Restore history in Messenger, then resume this scan." => HistoryLabel(HistoryBlock.Restore),
@@ -249,7 +250,7 @@ public sealed partial class Shell : Window
             ReviewStop.Missing => L($"Not seen {r.Missing:N0}",$"দেখা যায়নি {r.Missing:N0}"),
             ReviewStop.Order => L("Order uncertain","ক্রম অনিশ্চিত"),
             ReviewStop.Sender => L("Sender or event changed","প্রেরক বা ঘটনার ধরন বদলেছে"),
-            ReviewStop.Conflict => L("Conflicting evidence","তথ্যে গরমিল"),
+            ReviewStop.Conflict => L("Conflicting evidence · recount separately","তথ্যে গরমিল · আলাদা গণনা করুন"),
             ReviewStop.Unconfirmed => L("Needs confirmation","নিশ্চিত হয়নি"),
             ReviewStop.Disappeared => L("Extra ID disappeared","অতিরিক্ত আইডি আর দেখা যায়নি"),
             ReviewStop.Loading => L("Incomplete rows","অসম্পূর্ণ রেকর্ড"),

@@ -128,19 +128,20 @@ export function dispose(){
 export function run(q){
  const here=location.href==="about:blank"?"https://fixture.invalid/t/test":location.href.split(/[?#]/)[0].replace(/\/$/,'')
  if(here!==q.thread){dispose();return null}
- const log=a.transcript()
- const block=a.historyBlock(log)
+ const cache=a.makeCache()
+ const log=a.transcript(cache)
+ const block=a.historyBlock(log,cache)
  if(q.action==='guard'){
     if(block!=='None')return block
     if(!log || observed!==log || !changes)return 'Changed'
     recordChanges(changes.takeRecords())
     if(identityChanged || overflow || removed.length)return 'Changed'
     if(changedSinceRead)return 'Recheck'
-    if(a.historyBusy(log))return 'Loading'
-    if(observedLayout.some(({node,hasBox})=>rowHasLayout(node)!==hasBox))return 'Recheck'
+    if(a.historyBusy(log,cache))return 'Loading'
+    if(observedLayout.some(({node,hasBox})=>rowHasLayout(node,log,cache)!==hasBox))return 'Recheck'
     // Image decoding or a layout change can invalidate a profile header
     // even when no observed DOM attribute changed.
-    if(observedStart && !startEvidence(a.sampleHistory(a.messageScroller(log),log,true)))return 'Recheck'
+    if(observedStart && !startEvidence(a.sampleHistory(a.messageScroller(log),log,true,cache)))return 'Recheck'
     return 'None'
  }
  if(q.action==='check' && (log||block!=='None'))return true
@@ -175,11 +176,11 @@ export function run(q){
  }
  const box=a.messageScroller(log)
  if(!box)return null
- const reverse=getComputedStyle(box).flexDirection==='column-reverse'
+ const reverse=a.styleOf(box,cache).flexDirection==='column-reverse'
  const range=Math.max(0,box.scrollHeight-box.clientHeight)
  const top=reverse?-range:0,end=reverse?0:range
  if(q.action!=='observe'){
-   if(a.historyBusy(log))return false
+   if(a.historyBusy(log,cache))return false
    if(q.action==='restore'){
      if(!Number.isFinite(q.position)||!Number.isFinite(q.height)||q.height<=0||
         Math.abs(box.scrollHeight-q.height)>Math.min(box.clientHeight,q.height*.02)||
@@ -196,10 +197,10 @@ export function run(q){
    return true
  }
  watch(log)
- const sample=a.sampleHistory(box,log,true)
+ const sample=a.sampleHistory(box,log,true,cache)
  const gaps=[]
  observedLayout=[]
- const rows=readBatch(log,gaps,reverse?box:null,observedLayout).map(x=>{
+ const rows=readBatch(log,gaps,reverse?box:null,observedLayout,cache).map(x=>{
     const c=classifyMessageRecord(x)
     const explicit=['photo','video','audio','voice','sticker','gif','file','link','post','reel','reply','forwarded','edited','attachment','audio-call','video-call','missed-call','reaction','system','unsent','deleted']
     const kind=!c.countable && c.eventKind!=='system'?c.eventKind:explicit.includes(x.type)?x.type:x.hint??(c.countable?c.kind==='text'&&/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content)?'emoji':c.kind:c.eventKind)

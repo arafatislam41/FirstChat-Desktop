@@ -43,7 +43,7 @@ public sealed record RenderGap(string? Left, string? Id, string? Right, string? 
             { Length: > 0 and <= 1024 } => "I" + Token.Hash(id),
             _ => throw new CoverageException("Invalid gap")
         };
-        return new(Key(Left), Key(Id), Key(Right), Key(Replacement));
+        return new(Key(Left), Key(Id), Key(Right), Key(Replacement)) { Unplaced = Unplaced };
     }
 
     public int Locate(string[] keys)
@@ -103,6 +103,7 @@ public record Frame(string Route, Item[] Rows, bool Bottom, bool Top, bool Evide
         if(hidden!=null) after.Add(hidden.Id!);
         var preceding=Rows.Take(tip+1).Where(r=>r.Stable).Select(r=>r.Id!).ToHashSet();
         var outside=new HashSet<RenderGap>();
+        var dropped=new HashSet<string>();
         bool advanced;
         do
         {
@@ -114,13 +115,14 @@ public record Frame(string Route, Item[] Rows, bool Bottom, bool Top, bool Evide
                 {
                     int right=Array.FindIndex(Rows,x=>x.Id==gap.Right);
                     if(right>=0 && right<=Math.Max(tip,Array.FindIndex(Rows,x=>x.Id==gap.Left))) continue;
-                    if(right<0 && (gap.Id==null || !Gaps.Any(s=>s.Id==gap.Right && s.Left==gap.Id))) continue;
+                    if(right<0 && !(gap.Id==null && gap.Left!=gap.Right && dropped.Contains(gap.Right)) &&
+                        (gap.Id==null || !Gaps.Any(s=>s.Id==gap.Right && s.Left==gap.Id))) continue;
                 }
                 var keys=gap.AsKeys();
                 if(keys.Id!=null && (preceding.Contains(gap.Id!) || protectedId(keys.Id)) ||
                     keys.Replacement!=null && (preceding.Contains(gap.Replacement!) || protectedId(keys.Replacement))) continue;
                 outside.Add(gap);
-                if(gap.Id!=null) advanced|=after.Add(gap.Id);
+                if(gap.Id!=null) advanced|=dropped.Add(gap.Id) | after.Add(gap.Id);
             }
         } while(advanced);
         var kept=Gaps.Where(gap=>!outside.Contains(gap))

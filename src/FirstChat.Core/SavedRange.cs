@@ -4,7 +4,7 @@ namespace FirstChat;
 // scroll coordinates, elapsed time or a second running count as evidence.
 internal sealed class SavedRange(IConversationAdapter source, Store original, Checkpoint saved, ScanControl control, HistoryLoading history)
 {
-    internal sealed record Result(Item[] Additions, string[] Edge, string[] Tip, Item[] Corrections, string[]? Order);
+    internal sealed record Result(Item[] Additions, string[] Edge, string[] Tip, Item[] Corrections, string[]? Order, bool Probed = false);
     sealed record Claim(string Right, Item[] Items, string Signature, int Reads);
     sealed record Witness(string? Left, string? Right, int Role, string? Sender, string Kind, int Photos);
     readonly Dictionary<string,Witness> witnesses = new();
@@ -13,10 +13,50 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
     readonly Dictionary<string,(Item Row,int Reads)> corrections = new();
     readonly HashSet<string> pending = new(saved.Pending ?? []);
     readonly Dictionary<string,Item> pendingRows = new();
-    readonly HashSet<string> earlier = new(), later = new();
+    readonly HashSet<string> earlierSeen = new(), laterSeen = new();
+    readonly HashSet<string> earlierCommitted = new(), earlierCurrent = new();
+    readonly Dictionary<string,int> earlierRun = new();
+    readonly HashSet<string> laterCommitted = new(), laterCurrent = new();
+    readonly Dictionary<string,int> laterRun = new();
     readonly HashSet<string> durable = new(saved.Review ?? []);
     readonly Dictionary<string,(int Role,string Who,bool Event,string Kind,int Photos)> expected = original.SavedIdentities(saved.Id);
     internal RenderGap[]? Outstanding { get; private set; } = saved.Rendering;
+    bool IsEarlier(string key) => earlierCommitted.Contains(key) || earlierCurrent.Contains(key);
+    bool IsLater(string key) => laterCommitted.Contains(key) || laterCurrent.Contains(key);
+    void CommitEdges()
+    {
+        earlierCommitted.UnionWith(earlierCurrent);
+        earlierCurrent.Clear();
+        earlierRun.Clear();
+        laterCommitted.UnionWith(laterCurrent);
+        laterCurrent.Clear();
+        laterRun.Clear();
+    }
+    void ResetCurrentEdges(bool clearLaterCommitted = false, bool clearEarlierCommitted = false)
+    {
+        earlierCurrent.Clear();
+        earlierRun.Clear();
+        laterCurrent.Clear();
+        laterRun.Clear();
+        if(clearEarlierCommitted) earlierCommitted.Clear();
+        if(clearLaterCommitted) laterCommitted.Clear();
+    }
+    static void RecordEdge(string[] edge,bool atBoundary,HashSet<string> committed,HashSet<string> current,Dictionary<string,int> run)
+    {
+        var seen=edge.ToHashSet();
+        if(atBoundary) committed.IntersectWith(seen);
+        foreach(var k in run.Keys.Where(k=>!seen.Contains(k)).ToArray())
+        {
+            run.Remove(k);
+            current.Remove(k);
+        }
+        foreach(var k in seen)
+        {
+            int count=run.GetValueOrDefault(k)+1;
+            run[k]=count;
+            if(count>=2) current.Add(k);
+        }
+    }
     bool InteriorKey(string key) => expected.ContainsKey(key) || durable.Contains(key) || pending.Contains(key);
     bool InsideHistory(RenderGap gap) => gap.Id!=oldest && gap.Id!=newest &&
         gap.Left!=null && gap.Left!=newest && gap.Right!=null && gap.Right!=oldest &&
@@ -24,11 +64,12 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
     // Only a view containing the old endpoint can place a clipped gap on
     // its older side. In that case the ordinary prepend must still prove it.
     bool BeforeRange(RenderGap gap) => gap.Unplaced &&
-        (gap.Left!=null && earlier.Contains(gap.Left) || gap.Id!=null && earlier.Contains(gap.Id));
-    bool AfterRange(RenderGap gap) => gap.Unplaced && gap.Left!=null && later.Contains(gap.Left) &&
-        (gap.Right==null || later.Contains(gap.Right)) &&
-        (gap.Id==null || !InteriorKey(gap.Id) && !required.Contains(gap.Id)) &&
-        (gap.Replacement==null || !InteriorKey(gap.Replacement) && !required.Contains(gap.Replacement));
+        (gap.Left!=null && IsEarlier(gap.Left) || gap.Id!=null && IsEarlier(gap.Id));
+    bool AfterRange(RenderGap gap) => gap.Unplaced &&
+        (gap.Left!=null && IsLater(gap.Left) || gap.Id!=null && IsLater(gap.Id)) &&
+        (gap.Right==null || !InteriorKey(gap.Right) && !required.Contains(gap.Right) && !IsEarlier(gap.Right)) &&
+        (gap.Id==null || !InteriorKey(gap.Id) && !required.Contains(gap.Id) && !IsEarlier(gap.Id)) &&
+        (gap.Replacement==null || !InteriorKey(gap.Replacement) && !required.Contains(gap.Replacement) && !IsEarlier(gap.Replacement));
     bool VerifyInRange(RenderGap gap) => gap.Unplaced
         ? !BeforeRange(gap) && !AfterRange(gap)
         : InsideHistory(gap);
@@ -87,11 +128,11 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
         bool leftClip=low<0 && !chain.ContainsKey(oldest);
         if(leftClip)
             foreach(var slot in slots)
-                if(slot.Left==null && slot.Id!=null && slot.Id!=newest && !later.Contains(slot.Id))
+                if(slot.Left==null && slot.Id!=null && slot.Id!=newest && !laterSeen.Contains(slot.Id))
                     left.Add(slot.Id);
         for(int i=start;i<=end;i++)
         {
-            if(earlier.Contains(keys[i]) || later.Contains(keys[i])) continue;
+            if(earlierSeen.Contains(keys[i]) || laterSeen.Contains(keys[i])) continue;
             if(keys[i]!=newest) left.Add(keys[i]);
             if(keys[i]!=oldest) right.Add(keys[i]);
         }
@@ -119,8 +160,8 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             // cannot be required to occur inside the saved interval.
             if(gap.Id==oldest || gap.Id==newest || gap.Left==null || gap.Right==null ||
                 !left.Contains(gap.Left) || !right.Contains(gap.Right)) continue;
-            int from=Root(gap.Left,true);
-            if(low<0 && (first<0 || from<first) || high<0 && from>last)
+            int from=Root(gap.Left,true), to=Root(gap.Right,false);
+            if(low<0 && (first<0 || from<first) || high<0 && (last<0 || from>last || to<0 || to>last))
             {
                 slots[index]=gap with {Unplaced=true};
                 continue;
@@ -231,7 +272,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
     }
 
     bool probeOlder;
-    Result? Confirm()
+    Result? Confirm(bool probed=false)
     {
         probeOlder=false;
         if(next.Count!=expected.Count)
@@ -338,7 +379,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             return delta.ToArray();
         }
         return new(additions.Values.ToArray(),Extend(saved.Previous),Extend(saved.Latest),
-            corrections.Values.Select(value=>value.Row).ToArray(),OrderToSave());
+            corrections.Values.Select(value=>value.Row).ToArray(),OrderToSave(),probed);
     }
 
     // Corrections are staged until the whole range passes. A preview cannot
@@ -441,6 +482,12 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                     candidates[key]=(row,count);
                     repeat |= count<2;
                 }
+                else if(!candidates.TryGetValue(key,out var priorCandidate) ||
+                    priorCandidate.Row.Kind!=kind || priorCandidate.Row.PhotoCount!=photos || priorCandidate.Reads<2)
+                {
+                    candidates.Remove(key);
+                    repeat=true;
+                }
                 continue;
             }
             repeat |= CheckMedia(rows[i]);
@@ -502,6 +549,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             {
                 endReads=0;
                 lastEnd=null;
+                ResetCurrentEdges();
                 pauseSequence=control.PauseSequence;
             }
             Frame f;
@@ -516,6 +564,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             {
                 endReads=0;
                 lastEnd=null;
+                ResetCurrentEdges();
                 if(!control.Paused) await history.Wait(f.CallActive ? HistoryBlock.Call : f.Block,ct);
                 continue;
             }
@@ -534,7 +583,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                 // Keep the mounted tuple for local waits so that recovering
                 // this view does not require remounting a distant cutoff.
                 bool rightClip=next.Count>0 && !mounted.Contains(newest) && !slots.Any(s=>s.Id==newest);
-                bounded=slots.Select(slot=>rightClip && slot.Right==null && slot.Id!=null && !later.Contains(slot.Id)
+                bounded=slots.Select(slot=>rightClip && slot.Right==null && slot.Id!=null && !laterSeen.Contains(slot.Id)
                     ? slot with {Right=newest} : slot).ToArray();
                 PreserveNeighbours(bounded,mounted);
                 for(int i=0;i<bounded.Length;i++)
@@ -557,6 +606,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             {
                 endReads=0;
                 lastEnd=null;
+                ResetCurrentEdges();
                 await history.Wait(HistoryBlock.Loading,ct);
                 continue;
             }
@@ -607,6 +657,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             {
                 endReads=0;
                 lastEnd=null;
+                ResetCurrentEdges();
                 await history.Wait(HistoryBlock.Loading,ct);
                 continue;
             }
@@ -638,6 +689,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                     continue;
                 }
                 if(++attempts>250) return null;
+                CommitEdges();
                 await history.Move(source,saved.Thread,!positioned && !f.Bottom ? "latest" : "older",ct);
                 positioned=true;
                 retries=0;
@@ -650,17 +702,26 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             // Keep this evidence local when virtualization hides the cutoff.
             bool Inside(string key)=>expected.ContainsKey(key) || durable.Contains(key);
             if(keys[..start].Any(Inside) || keys[end..].Any(Inside)) return Stop(ReviewStop.Conflict);
-            if(low>=0) earlier.UnionWith(keys[..low]);
-            if(high>=0) later.UnionWith(keys[end..]);
-            if(low<0) while(start<end && earlier.Contains(keys[start])) start++;
-            if(high<0) while(end>start && later.Contains(keys[end-1])) end--;
+            if(low>=0)
+            {
+                earlierSeen.UnionWith(keys[..low]);
+                RecordEdge(keys[..low],f.Top,earlierCommitted,earlierCurrent,earlierRun);
+            }
+            if(high>=0)
+            {
+                laterSeen.UnionWith(keys[end..]);
+                RecordEdge(keys[end..],f.Bottom,laterCommitted,laterCurrent,laterRun);
+            }
+            if(low<0) while(start<end && earlierSeen.Contains(keys[start])) start++;
+            if(high<0) while(end>start && laterSeen.Contains(keys[end-1])) end--;
             rows=rows[start..end];
             keys=keys[start..end];
-            if(keys.Any(k=>earlier.Contains(k) || later.Contains(k)))
+            if(keys.Any(k=>earlierSeen.Contains(k) || laterSeen.Contains(k)))
                 return Stop(ReviewStop.Conflict);
             if(next.Count>0 && !keys.Any(k=>next.ContainsKey(k) || witnesses.ContainsKey(k)))
             {
                 if(++backtracks>12) return Stop(ReviewStop.Overlap);
+                CommitEdges();
                 await history.Move(source,saved.Thread,"backtrack",ct);
                 await control.Wait(control.Interval,ct);
                 continue;
@@ -691,6 +752,8 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             }
             if(low>=0)
             {
+                if(olderProbes==0 && next.Count==expected.Count)
+                    recheckExtras.UnionWith(keys.Where(k=>!expected.ContainsKey(k)));
                 var signature=Token.Hash(string.Join('|',keys));
                 endReads=signature==lastEnd ? endReads+1 : 1;
                 lastEnd=signature;
@@ -700,13 +763,14 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                 {
                     if(next.Count==expected.Count)
                     {
-                        if(!recheckExtras.IsSubsetOf(keys)) return Stop(ReviewStop.Disappeared);
-                        var result=Confirm();
+                        if(olderProbes==0 && !recheckExtras.IsSubsetOf(keys)) return Stop(ReviewStop.Disappeared);
+                        var result=Confirm(olderProbes>0);
                         if(result==null && probeOlder && !f.Top && olderProbes<8)
                         {
                             olderProbes++;
                             endReads=0;
                             lastEnd=null;
+                            CommitEdges();
                             await history.Move(source,saved.Thread,"careful",ct);
                             await control.Wait(control.Interval,ct);
                             continue;
@@ -727,14 +791,15 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                         }
                         // The page changed or a pause intervened. Keep the
                         // obligations durable and verify the edge again in place.
-                        recheckExtras.UnionWith(keys.Where(k=>!expected.ContainsKey(k)));
+                        if(olderProbes==0) recheckExtras.UnionWith(keys.Where(k=>!expected.ContainsKey(k)));
+                        ResetCurrentEdges(clearLaterCommitted:high>=0,clearEarlierCommitted:low>=0);
                         endReads=0;
                         lastEnd=null;
                         continue;
                     }
                     if(high>=0 || checkedJump)
                     {
-                        if(history.Expired) return Confirm();
+                        if(history.Expired) return Confirm(olderProbes>0);
                         await history.Wait(HistoryBlock.Loading,ct);
                         continue;
                     }
@@ -742,6 +807,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                     // Allow one bounded return, then require fresh edge reads.
                     checkedJump=true;
                     endReads=extraReads=0;
+                    CommitEdges();
                     await history.Move(source,saved.Thread,"backtrack",ct);
                     await control.Wait(control.Interval,ct);
                     continue;
@@ -750,10 +816,14 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             else endReads=0;
             // Only charge the navigation limit for actual navigation reads.
             // Waiting for a delayed endpoint uses the elapsed retry budget.
-            if(next.Count==previous && ++idle>100) return null;
+            if(next.Count==previous && ++idle>100) return repeat ? Stop(ReviewStop.Unconfirmed) : null;
             retries=0;
             bool hold=low>=0 || repeat || previous==0;
-            if(!hold) await history.Move(source,saved.Thread,backtracks>0 ? "careful" : "older",ct);
+            if(!hold)
+            {
+                CommitEdges();
+                await history.Move(source,saved.Thread,backtracks>0 ? "careful" : "older",ct);
+            }
             control.ObserveClean(!history.Careful && !hold && backtracks==0 && keys.Length>=3);
             if(!hold && control.Settle!=null) await control.Settle(control.Interval,ct);
             else await control.Wait(control.Interval,ct);

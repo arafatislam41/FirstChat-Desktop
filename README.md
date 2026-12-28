@@ -13,7 +13,7 @@
 [![Version](https://img.shields.io/badge/version-1.0.0-blue)](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0)
 ![Downloads](https://img.shields.io/github/downloads/arafatislam41/FirstChat-Desktop/total)
 
-**v1.0.0 · [What changed](docs/RELEASE.md) · [Upgrade from earlier betas](docs/INSTALL.md#upgrade-from-beta-1)**
+**v1.0.0 · [What changed](docs/RELEASE.md) · [Upgrade from earlier betas](docs/INSTALL.md#upgrade-from-beta-1) · [v1.0.1-beta.1 prerelease](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.1-beta.1)**
 
 **[Download installer](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/FirstChat-Desktop-Setup-v1.0.0-x64.exe) · [Portable ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/FirstChat-Desktop-v1.0.0-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/SHA256SUMS.txt)**
 

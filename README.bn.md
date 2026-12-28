@@ -2,7 +2,7 @@
 
 Windows ১০/১১ x64-এর জন্য স্বতন্ত্র অ্যাপ। নির্মাতা Md. Arafat Islam। এটি Meta বা Facebook-এর নিজস্ব সফটওয়্যার নয়।
 
-**[ইনস্টলার](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/FirstChat-Desktop-Setup-v1.0.0-x64.exe) · [পোর্টেবল ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/FirstChat-Desktop-v1.0.0-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/SHA256SUMS.txt) · [রিলিজ নোট](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0)**
+**[ইনস্টলার](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/FirstChat-Desktop-Setup-v1.0.0-x64.exe) · [পোর্টেবল ZIP](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/FirstChat-Desktop-v1.0.0-x64.zip) · [SHA-256](https://github.com/arafatislam41/FirstChat-Desktop/releases/download/v1.0.0/SHA256SUMS.txt) · [রিলিজ নোট](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0) · [v1.0.1-beta.1 প্রি-রিলিজ](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.1-beta.1)**
 
 ## গণনা ও পুনরুদ্ধার
 

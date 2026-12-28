@@ -9,9 +9,9 @@ public static class Acceptance
         Shell? shell = null;
         try
         {
-            if(ReleaseInfo.IsUpgrade("v1.0.0",false) || ReleaseInfo.IsUpgrade("v1.0.0-beta.5",true) ||
-                ReleaseInfo.IsUpgrade("v1.0.1-beta.1",false) || !ReleaseInfo.IsUpgrade("v1.0.1",false) ||
-                !ReleaseInfo.IsUpgrade("v1.0.1-beta.1",true)) throw new Exception("Update channel");
+            if(ReleaseInfo.IsUpgrade("v1.0.0",false) || ReleaseInfo.IsUpgrade("v1.0.1-beta.1",true) ||
+                ReleaseInfo.IsUpgrade("v1.0.1-beta.2",false) || !ReleaseInfo.IsUpgrade("v1.0.1",false) ||
+                !ReleaseInfo.IsUpgrade("v1.0.1-beta.2",true) || !ReleaseInfo.IsUpgrade("v1.0.2",false)) throw new Exception("Update channel");
             Log("PASS stable version and optional beta update channel");
             string previous = Path.Combine(dir,"previous.fixture");
             if (File.Exists(previous))

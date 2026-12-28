@@ -45,6 +45,8 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
         int tipProbes=0;
         int localTries = 0;
         bool inSaved = false;
+        bool reviewEdge = false;
+        bool postCutoffRendering = false;
         var priorRoles = new Dictionary<string, (int Role, bool Event, string Kind, string? Sender, int Photos)>();
         string? roleMismatch = null;
         int mismatchReads = 0, conflictBudget = 0;
@@ -131,6 +133,7 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     verified.Additions,verified.Edge,names,ct,verified.Tip,corrections:verified.Corrections,verifiedOrder:verified.Order);
                 anchor = cp.Previous;
                 ready = true;
+                reviewEdge = verified.Probed;
                 Report(Stage.RECOVERING,"Saved range verified. Checking the original edge.");
             }
             while (true)
@@ -197,24 +200,63 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                                 cp.Rendering?.Any(g=>g.Id==key || g.Replacement==key)==true);
                     // A disconnected arrival window cannot extend a frozen snapshot.
                     // Wait for busy content, but do not make its IDs mandatory on disk.
-                    if(f.Gaps is {Length:>0} && !incremental &&
+                    // If the cutoff itself disappeared without a slot, retain any
+                    // post-known gaps as unplaced until the cutoff returns.
+                    RenderGap[]? pendingGaps = f.Gaps is { Length: > 0 } ? f.Gaps.Select(x => x.AsKeys()).ToArray() : null;
+                    if(pendingGaps is {Length:>0} && !incremental &&
                         (seeking && !inSaved || !seeking && !ready && snapshotTip!=null))
                     {
-                        var visibleKeys=f.Rows.Where(row=>row.Stable).Select(row=>row.Key)
-                            .Concat(f.Gaps.Select(g=>g.AsKeys().Id).OfType<string>()).ToArray();
+                        var cutoff=cp.Latest.LastOrDefault() ?? snapshotTip;
+                        var mountedKeys=f.Rows.Where(row=>row.Stable).Select(row=>row.Key).ToArray();
+                        var visibleKeys=mountedKeys.Concat(pendingGaps.Select(g=>g.Id).OfType<string>()).ToArray();
                         bool related=seeking
                             ? store.AnyKnown(cp.Id,visibleKeys) || visibleKeys.Any(key=>
                                 cp.Pending?.Contains(key)==true ||
                                 cp.Rendering?.Any(g=>g.Id==key || g.Replacement==key)==true)
                             : visibleKeys.Any(KnowsStartup);
                         if(!related)
+                        {
+                            pendingGaps=null;
                             f=f with {Gaps=null};
+                        }
+                        else if(cutoff!=null && !visibleKeys.Contains(cutoff))
+                        {
+                            bool KnownHistory(string key)=>seeking
+                                ? store.Has(cp.Id,key) || cp.Pending?.Contains(key)==true || cp.Review?.Contains(key)==true ||
+                                    cp.Rendering?.Any(g=>!g.Unplaced && (g.Left==key || g.Right==key || g.Id==key || g.Replacement==key))==true
+                                : key==snapshotTip || cp.StartupPrefix?.Contains(key)==true || cp.StartupExtra?.Contains(key)==true ||
+                                    cp.Rendering?.Any(g=>!g.Unplaced && (g.Left==key || g.Right==key || g.Id==key || g.Replacement==key))==true;
+                            int lastKnown=Array.FindLastIndex(mountedKeys,KnownHistory);
+                            var chain=new Dictionary<string,RenderGap>();
+                            foreach(var g in pendingGaps)
+                                if(g.Id!=null) chain[g.Id]=g;
+                            int RightRoot(string? key)
+                            {
+                                int steps=0;
+                                while(key!=null)
+                                {
+                                    int pos=Array.IndexOf(mountedKeys,key);
+                                    if(pos>=0) return pos;
+                                    if(!chain.TryGetValue(key,out var adj) || ++steps>chain.Count) break;
+                                    key=adj.Right;
+                                }
+                                return -1;
+                            }
+                            for(int i=0;i<pendingGaps.Length;i++)
+                            {
+                                var g=pendingGaps[i];
+                                if(g.Id!=null && KnownHistory(g.Id) || g.Replacement!=null && KnownHistory(g.Replacement)) continue;
+                                int to=RightRoot(g.Right);
+                                if(lastKnown<0 || to<0 || to>lastKnown)
+                                    pendingGaps[i]=g with {Unplaced=true};
+                            }
+                        }
                     }
-                    if (f.Gaps is { Length: > 0 })
+                    if (pendingGaps is { Length: > 0 })
                     {
                         renderedProof = null;
                         confirmed = [];
-                        var outstanding = (cp.Rendering ?? []).Union(f.Gaps.Select(x => x.AsKeys())).ToArray();
+                        var outstanding = (cp.Rendering ?? []).Union(pendingGaps).ToArray();
                         if (outstanding.Length > 256)
                             return Finish(Stage.STALLED, "Too many unresolved message rows");
                         if (outstanding.Length != cp.Rendering?.Length)
@@ -222,7 +264,7 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                             // Freeze the bottom even if a middle row isn't readable yet.
                             if (!ready && !seeking && f.Bottom && snapshotTip == null)
                             {
-                                var last = f.Gaps.LastOrDefault(g => g.Right == null && g.Id != null);
+                                var last = f.Gaps!.LastOrDefault(g => g.Right == null && g.Id != null);
                                 snapshotTip = last?.AsKeys().Id ?? f.Rows.LastOrDefault(x => x.Stable)?.Key;
                             }
                             cp = SaveEvidence(cp with { Rendering = outstanding, StartTip = cp.Latest.Length == 0 ? snapshotTip : null });
@@ -295,8 +337,22 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                 }
                 if (cp.Rendering is { Length: > 0 } outstandingRows)
                 {
+                    if (!incremental && postCutoffRendering && cp.Latest.Length > 0 &&
+                        outstandingRows.Any(g => !g.Unplaced) &&
+                        (keys.Contains(cp.Latest[^1]) || store.AnyKnown(cp.Id, keys)))
+                        return Finish(Stage.STALLED, "Saved evidence extends beyond the cutoff. Keep this result and recount separately.");
+                    int LocateGap(RenderGap g)
+                    {
+                        int pos = g.Locate(keys);
+                        if (pos >= 0) return pos;
+                        if (g.Unplaced && !incremental && cp.Previous.Length > 0 &&
+                            g.Right != null && !keys.Contains(g.Right) && store.Has(cp.Id, g.Right) &&
+                            keys.Contains(cp.Previous[0]))
+                            return (g with { Right = cp.Previous[0] }).Locate(keys);
+                        return -1;
+                    }
                     // Resume can cross known windows on its way to the saved edge.
-                    var positions = outstandingRows.Select(g => g.Locate(keys)).ToArray();
+                    var positions = outstandingRows.Select(LocateGap).ToArray();
                     if (positions.All(x => x >= 0))
                     {
                         var proof = Evidence(rows);
@@ -306,25 +362,67 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                             await WaitForRender();
                             continue;
                         }
-                        confirmed = outstandingRows.SelectMany((gap,i) => gap.Id!=null
-                            ? gap.Replacement!=null ? new[]{keys[positions[i]],gap.Replacement} : new[]{keys[positions[i]]}
-                            : keys[positions[i]..Array.IndexOf(keys,gap.Right)]).Distinct().ToArray();
+                        var cutoffKey = !incremental ? cp.Latest.LastOrDefault() ?? snapshotTip : null;
+                        int frozen = cutoffKey != null ? Array.IndexOf(keys, cutoffKey) : -1;
+                        bool ProtectedKey(string key) => store.Has(cp.Id, key) || cp.Pending?.Contains(key) == true ||
+                            cp.Review?.Contains(key) == true || cp.StartupPrefix?.Contains(key) == true ||
+                            cp.StartupExtra?.Contains(key) == true;
+                        bool AfterCutoff(RenderGap g, int pos) =>
+                            g.Unplaced && frozen >= 0 && pos > frozen &&
+                            (g.Id != null ? !ProtectedKey(g.Id) : g.Left != null && Array.IndexOf(keys, g.Left) >= frozen) &&
+                            (g.Right == null || Array.IndexOf(keys, g.Right) > frozen) &&
+                            (g.Replacement == null || Array.IndexOf(keys, g.Replacement) > frozen && !ProtectedKey(g.Replacement));
+                        var waived = new List<RenderGap>();
+                        var remainingGaps = new List<RenderGap>();
+                        var confirmedList = new List<string>();
+                        for (int i = 0; i < outstandingRows.Length; i++)
+                        {
+                            var gap = outstandingRows[i];
+                            if (AfterCutoff(gap, positions[i]))
+                            {
+                                waived.Add(gap);
+                                continue;
+                            }
+                            remainingGaps.Add(gap);
+                            if (gap.Id != null)
+                            {
+                                confirmedList.Add(keys[positions[i]]);
+                                if (gap.Replacement != null) confirmedList.Add(gap.Replacement);
+                            }
+                            else
+                            {
+                                int rightIdx = gap.Right != null ? Array.IndexOf(keys, gap.Right) : -1;
+                                if (rightIdx < 0 && cp.Previous.Length > 0) rightIdx = Array.IndexOf(keys, cp.Previous[0]);
+                                if (rightIdx > positions[i]) confirmedList.AddRange(keys[positions[i]..rightIdx]);
+                            }
+                        }
+                        confirmed = confirmedList.Distinct().ToArray();
                         // Older releases could retain a post-cutoff obligation.
                         // Never waive it or move the cutoff to make totals agree.
-                        if(!incremental && cp.Latest.Length>0 &&
-                           Array.IndexOf(keys,cp.Latest[^1]) is int frozen && frozen>=0 &&
+                        if(!incremental && cp.Latest.Length>0 && frozen>=0 &&
                            confirmed.Any(key=>Array.IndexOf(keys,key)>frozen))
                             return Finish(Stage.STALLED,"Saved evidence extends beyond the cutoff. Keep this result and recount separately.");
-                        if (store.AllKnown(cp.Id, confirmed))
+                        if (!incremental && seeking && !inSaved && (f.Bottom || ready) && cp.Latest.Length > 0 &&
+                            remainingGaps.Any(g => !g.Unplaced) && !store.AnyKnown(cp.Id, keys) &&
+                            !store.AllKnown(cp.Id, confirmed))
+                            postCutoffRendering = true;
+                        if (waived.Count > 0)
+                        {
+                            if (!await ReadyToSave()) continue;
+                            cp = SaveEvidence(cp with { Rendering = remainingGaps.Count > 0 ? remainingGaps.ToArray() : null });
+                            if (cp.Rendering == null) confirmed = [];
+                        }
+                        if (cp.Rendering != null && confirmed.Length > 0 && store.AllKnown(cp.Id, confirmed))
                         {
                             if(!await ReadyToSave()) continue;
                             cp = SaveEvidence(cp with { Rendering = null });
                             confirmed = [];
                         }
                     }
-                    else if (seeking && Array.IndexOf(keys,anchor[0]) == 0 && !f.Top &&
-                        store.AllKnown(cp.Id, keys) &&
-                        keys.Take(Math.Min(anchor.Length, keys.Length)).SequenceEqual(anchor.Take(keys.Length)))
+                    else if (seeking && !f.Top &&
+                        (Array.IndexOf(keys,anchor[0]) == 0 && store.AllKnown(cp.Id, keys) &&
+                         keys.Take(Math.Min(anchor.Length, keys.Length)).SequenceEqual(anchor.Take(keys.Length)) ||
+                         keys.Contains(anchor[0]) && outstandingRows.All(g => g.Unplaced && g.Left != null && !keys.Contains(g.Left))))
                     {
                         if (++seekRetry >= 3 || ready)
                         {
@@ -633,6 +731,8 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                         ready = false;
                         seeking = true;
                         inSaved = false;
+                        reviewEdge = false;
+                        postCutoffRendering = false;
                         before = [];
                         anchor = cp.Previous;
                         signature = "";
@@ -744,7 +844,8 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     {
                         var savedSegment = incremental ? anchor.TakeLast(Math.Min(3, anchor.Length)).ToArray() : anchor.Take(Math.Min(anchor.Length, keys.Length - at)).ToArray();
                         int from = incremental ? at - savedSegment.Length + 1 : at;
-                        if (savedSegment.Length < Math.Min(2, anchor.Length) || from < 0 || !keys.Skip(from).Take(savedSegment.Length).SequenceEqual(savedSegment) || !store.AllKnown(cp.Id, savedSegment)) return Finish(Stage.STALLED, "Boundary mismatch. Use full recount.");
+                        int minAnchor = !incremental && reviewEdge && at == keys.Length - 1 ? 1 : Math.Min(2, anchor.Length);
+                        if (savedSegment.Length < minAnchor || from < 0 || !keys.Skip(from).Take(savedSegment.Length).SequenceEqual(savedSegment) || !store.AllKnown(cp.Id, savedSegment)) return Finish(Stage.STALLED, "Boundary mismatch. Use full recount.");
                         var changed = rows.Skip(from).Take(savedSegment.Length)
                             .Select(x => (Row: x, Reason: store.Disagreement(cp.Id, x, cp.Mode == "Hybrid",cp.ParticipantScope,cp.Protocol)))
                             .FirstOrDefault(x => x.Reason != null);
@@ -808,6 +909,7 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                         keys = keys[..(at + savedSegment.Length)];
                         if(!await ReadyToSave()) continue;
                         seeking = false;
+                        reviewEdge = false;
                         cp = store.Commit(cp, rows[..at], keys, names, ct, confirmed: confirmed);
                         if (at > 0) { history.Progress(true); restarts = 0; }
                     }

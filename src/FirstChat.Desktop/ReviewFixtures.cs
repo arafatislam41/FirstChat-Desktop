@@ -380,6 +380,49 @@ internal static class ReviewFixtures
         }
         var overlay=await Observe("log.querySelector('header').style.position='absolute'");
         CheckCase(!overlay.Evidence,"floating profile overlay cannot prove start");
+        foreach(var (body,expected) in new (string,HistoryBlock)[]{
+            ("<p>Enter your PIN to restore messages</p>",HistoryBlock.Restore),
+            ("<button aria-label='Answer call'>Answer</button>",HistoryBlock.Call),
+            ("<div style='opacity:0'><button>Sync now</button></div>",HistoryBlock.None),
+            ("<div style='height:0;overflow:hidden'><button>Sync now</button></div>",HistoryBlock.None)
+        })
+        {
+            var modal=await Observe($$"""
+                document.body.insertAdjacentHTML('afterbegin',`<div role="dialog" style="overflow:hidden;border-radius:10px">
+                  <div style="height:100px;overflow-y:auto"><div style="height:2000px">Details</div>{{body}}</div></div>`);
+                """);
+            CheckCase(modal.Block==expected,"clipped scrollable modal "+body);
+        }
+        foreach(string style in new[]{"visibility:hidden","opacity:0","height:0;overflow:hidden"})
+        {
+            var dormant=await Observe($$"""
+                r[3].insertAdjacentHTML('beforebegin','<div style="{{style}}"><div role="progressbar">Loading</div></div>');
+                """);
+            CheckCase(!dormant.Busy && !(dormant.Gaps?.Length>0) && dormant.Rows.Length==8,
+                "inactive progress indicator "+style);
+        }
+        var loadingPair=await Observe("""
+            r[4].style.display='none';
+            r[4].insertAdjacentHTML('beforebegin','<div role="progressbar">Loading</div>');
+            """);
+        CheckCase(loadingPair.Busy && loadingPair.Gaps?.Any(g=>g is {Left:"m3",Id:null,Right:"m4"})==true &&
+            loadingPair.Gaps.Any(g=>g is {Left:"m3",Id:"m4",Right:"m5"}),"anonymous and keyed arrival neighbours");
+        var deep=await Observe("""
+            let root=log;
+            for(let i=0;i<25;i++) root=root.appendChild(document.createElement('div'));
+            root.style='position:absolute;top:1px;left:1px';
+            root.innerHTML='<div style="height:1px"><span>a</span><span>b</span></div>'.repeat(200);
+            window.__styleReads=0;
+            const style=window.getComputedStyle;
+            window.getComputedStyle=(...args)=>{window.__styleReads++;return style.apply(window,args)};
+            """);
+        int reads=int.Parse(await host.View.ExecuteScriptAsync("window.__styleReads"));
+        await host.View.ExecuteScriptAsync("window.__styleReads=0");
+        var guard=await host.CheckHistoryAsync(Browser.Fixture,default);
+        int checks=int.Parse(await host.View.ExecuteScriptAsync("window.__styleReads"));
+        log($"Synthetic deep tree style reads observe={reads}, guard={checks}");
+        CheckCase(deep.Rows.Length==8 && deep.Block==HistoryBlock.None && guard==HistoryBlock.None &&
+            reads is >0 and <3000 && checks is >0 and <3000,"bounded style lookups per deep notice sample");
         await CheckGuardReread(host,CheckCase);
         await CheckAdjacentSlots(host,CheckCase);
         await CheckScrollingResume(host,CheckCase);

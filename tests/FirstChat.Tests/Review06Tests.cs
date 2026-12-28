@@ -79,7 +79,7 @@ public partial class CoreTests
         copy.RestoreHistory(copyPath);
         var reopened=copy.Read(held.Id)!;
         Assert.NotNull(reopened.Rendering);
-        if(kind!="edge") Assert.Contains(M(8).Key,reopened.Review!);
+        if(kind!="edge") Assert.Contains(reopened.Rendering,g=>g.Unplaced && g.Right==M(8).Key);
         if(kind=="replacement") Assert.Equal(M(6).Key,Assert.Single(reopened.Rendering).Replacement);
         var missing=F(0,4,true,true,true);
         var wrong=await new Counter(new Fake(missing),copy,Fast(),_=>{}).Run(reopened,false,default);

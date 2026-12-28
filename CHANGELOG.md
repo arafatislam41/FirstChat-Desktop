@@ -1,3 +1,16 @@
+# 1.0.1-beta.1 · [Windows prerelease](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.1-beta.1)
+
+- Exclude anonymous loading markers positioned beside a hydrating post-cutoff arrival without waiving interior slots.
+- Retain uncertain gaps as unplaced when the saved cutoff disappears without a slot during startup, resume, or saved-range review. Clear unplaced post-cutoff tuples only after current multi-read confirmation and a passing guard.
+- Preserve unplaced right-edge tuples across interruption and backup without prematurely requiring unverified right-edge neighbours inside `Review`, and complete narrow 3-row prepend handoffs after a verified saved-range probe.
+- Catch clipped candidate removals before confirmation (including across pause) and hold promoted voice/album candidates for consecutive matching reads after a preview downgrade.
+- Recognize below-the-fold restore notices and call controls inside clipped scrollable modals (`overflow:hidden` dialog wrapping an inner scroller), ignore dormant progress indicators (`visibility:hidden`, `opacity:0`, `height:0;overflow:hidden`), and bound deep-tree style lookups with a per-tick cache.
+- Detect legacy v1.0.0 disconnected post-cutoff obligations on narrow viewports, keeping original counts and evidence intact while guiding users to recount separately.
+- Fix prerelease SemVer upgrade checks so `1.0.1-beta.1` properly detects later beta builds (when opted in) and stable `1.0.1`+ releases.
+- Includes all Review 06 and Review 07 recovery, multi-window Update, layout-guard, and isolated WebView2 improvements since `v1.0.0`.
+
+[Compare v1.0.0 and v1.0.1-beta.1](https://github.com/arafatislam41/FirstChat-Desktop/compare/v1.0.0...v1.0.1-beta.1)
+
 # [1.0.0 · Windows x64](https://github.com/arafatislam41/FirstChat-Desktop/releases/tag/v1.0.0)
 
 - Retain clipped neighbours and adjacent missing slots through interrupted reviews and backups. Keep conflicting startup reads out of the saved order.
