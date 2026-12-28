@@ -11,7 +11,7 @@ if (args is ["--crash-test"])
     var scratch = Directory.CreateTempSubdirectory("fc-interrupt-");
     try
     {
-        foreach (var name in new[]{"insertion.db","unrendered.db","startup.db","clipped-startup.db","range.db","conflict.db"})
+        foreach (var name in new[]{"insertion.db","unrendered.db","startup.db","clipped-startup.db","range.db","conflict.db","adjacent-edge.db"})
         {
         var file = Path.Combine(scratch.FullName,name);
         var command = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute=false, CreateNoWindow=true };

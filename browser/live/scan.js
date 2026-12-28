@@ -43,7 +43,11 @@ function mediaKind(node, labelled) {
 }
 // Collect evidence and rows in one synchronous read. A mounted slot without
 // a layout box is evidence of work left, never a counted message.
-export function readBatch(log, gaps = [], reverseBox = null) {
+export function rowHasLayout(node) {
+  return node.getClientRects().length>0 &&
+    (!node.checkVisibility || node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
+}
+export function readBatch(log, gaps = [], reverseBox = null, layout = null) {
   const marker = '[role=progressbar],[aria-busy=true]';
   const excluded = 'blockquote,[data-quoted-message],[role=separator]';
   const pairs = new Map(), slots = [];
@@ -74,7 +78,9 @@ export function readBatch(log, gaps = [], reverseBox = null) {
   for (const node of slots) {
       const id = node.dataset.messageId;
       const loading = node.matches(marker) || node.closest('[role=progressbar]');
-      const mounted = node.getClientRects().length && !node.closest('[aria-hidden=true]');
+      const hasBox = rowHasLayout(node);
+      if (layout) layout.push({node,hasBox});
+      const mounted = hasBox && !node.closest('[aria-hidden=true]');
       if (loading || !mounted) {
         if (id || (!loading && node.matches(messageLabel)) || (loading && mounted)) pending.add(node);
         continue;

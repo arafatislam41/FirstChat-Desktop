@@ -1054,7 +1054,7 @@ var FC = (() => {
     const row = node.closest("[role=row]");
     if (!row) return false;
     if (row.querySelector(labelledMessage + ",[data-message-id]")) return true;
-    const alert = node.closest("[role=alert],[role=status],[role=note],[role=banner]");
+    const alert = node.closest("[role=alert],[role=status],[role=note],[role=banner],button,[role=button]");
     return !!row.querySelector("time[datetime]") && !(alert && row.contains(alert));
   };
   var safeText = (element) => normalizeText(element?.innerText || element?.textContent || "");
@@ -1072,7 +1072,23 @@ var FC = (() => {
       if (!element?.isConnected) return false;
       const box = rectangle(element);
       const style = this.window.getComputedStyle(element);
-      return box.width > 0 && box.height > 0 && box.bottom > 0 && (allowBelowFold || box.top < this.window.innerHeight) && box.right > 0 && box.left < this.window.innerWidth && style.visibility !== "hidden" && style.display !== "none";
+      if (box.width <= 0 || box.height <= 0 || box.right <= 0 || box.left >= this.window.innerWidth || style.visibility !== "visible" || style.display === "none" || Number(style.opacity) === 0) return false;
+      const outside = box.bottom <= 0 || box.top >= this.window.innerHeight;
+      if (outside && !allowBelowFold) return false;
+      let scrollable = false;
+      for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+        const s = this.window.getComputedStyle(parent);
+        if (Number(s.opacity) === 0) return false;
+        if (s.overflowX === "visible" && s.overflowY === "visible") continue;
+        const rect = rectangle(parent);
+        if (s.overflowX !== "visible" && parent.clientWidth === 0 || s.overflowY !== "visible" && parent.clientHeight === 0) return false;
+        if (/^(hidden|clip)$/.test(s.overflowX) && (box.left >= rect.right || box.right <= rect.left)) return false;
+        if (/^(hidden|clip)$/.test(s.overflowY) && (box.top >= rect.bottom || box.bottom <= rect.top)) return false;
+        if (allowBelowFold && /^(auto|scroll)$/.test(s.overflowY) && parent.scrollHeight > parent.clientHeight)
+          scrollable = true;
+        if (allowBelowFold && parent.matches("[role=dialog],[role=alertdialog]")) break;
+      }
+      return !outside || scrollable;
     }
     currentConversationKey() {
       return this.window.location.pathname.replace(/\/+$/u, "");
@@ -1355,13 +1371,13 @@ var FC = (() => {
         if (excludeNoticeNode(el) || !this.isVisible(el)) continue;
         const dialog = el.matches("[role=dialog],[role=alertdialog]");
         if (log && !log.contains(el) && !dialog && (!main || !el.matches("[role=alert],[role=status],[role=banner]") || el.closest("main,[role=main]") !== main)) continue;
-        if (dialog && [el, ...this.all("[aria-label],[data-call-type]", el)].some((n) => !excludeNoticeNode(n) && this.isVisible(n) && (n.hasAttribute("data-call-type") || /incoming call|answer call|decline call|end call|incoming (audio|video) call|কল ধরুন|কল শেষ|ইনকামিং কল/i.test(n.getAttribute("aria-label") || ""))))
+        if (dialog && [el, ...this.all("[aria-label],[data-call-type]", el)].some((n) => !excludeNoticeNode(n) && this.isVisible(n, true) && (n.hasAttribute("data-call-type") || /incoming call|answer call|decline call|end call|incoming (audio|video) call|কল ধরুন|কল শেষ|ইনকামিং কল/i.test(n.getAttribute("aria-label") || ""))))
           return "Call";
         const actions = el.matches(notice) ? [
           ...this.all("button,[role=button]", el),
           ...this.all("[aria-label]:not(button):not([role=button])", el)
         ].filter((n) => !excludeNoticeNode(n) && this.isVisible(n, dialog)).slice(0, 32).map((n) => this.noticeText(n, dialog).slice(0, 180)).join(" ") : "";
-        const text = this.noticeText(el) + " " + actions;
+        const text = this.noticeText(el, dialog) + " " + actions;
         if (/(?:log|sign) in (?:again|to (?:messenger|facebook))|session (?:has )?expired|আবার লগ ইন|সেশন শেষ/u.test(text))
           return "Login";
         if (/enter (?:your )?(?:\d[ -]digit )?pin|restore (?:your )?(?:messages|chat|history)|sync now|sync your (?:chat|message)|পিন (?:দিন|লিখুন)|(?:বার্তা|মেসেজ|চ্যাট) পুনরুদ্ধার|এখন সিঙ্ক/u.test(text))
@@ -1403,7 +1419,7 @@ var FC = (() => {
       if (!first) firstTop = rectangle(transcript).top;
       const pinned = (node) => {
         for (let el = node; el && el !== transcript; el = el.parentElement)
-          if (["fixed", "sticky"].includes(this.window.getComputedStyle(el).position)) return true;
+          if (["fixed", "sticky", "absolute"].includes(this.window.getComputedStyle(el).position)) return true;
         return false;
       };
       const outsideMessage = (node) => !excludeNoticeNode(node) && !node.querySelector(messageMarker);
@@ -2303,7 +2319,10 @@ var FC = (() => {
     if (/^(voice|voice-?message|voice-?note|audio-?message|ptt)$/.test(declared) || own("[data-voice-message], [aria-label]").some((n) => n.hasAttribute("data-voice-message") || /^(?:(?:play|pause|resume) )?(?:voice (?:message|note)|audio message)|^(?:ভয়েস|ভয়েস|অডিও) (?:মেসেজ|বার্তা)/iu.test(n.getAttribute("aria-label"))) || own("audio").length && !own("a[download]").length && declared !== "file") return "voice";
     return declared;
   }
-  function readBatch(log, gaps = [], reverseBox = null) {
+  function rowHasLayout(node) {
+    return node.getClientRects().length > 0 && (!node.checkVisibility || node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
+  }
+  function readBatch(log, gaps = [], reverseBox = null, layout = null) {
     const marker = "[role=progressbar],[aria-busy=true]";
     const excluded2 = "blockquote,[data-quoted-message],[role=separator]";
     const pairs = /* @__PURE__ */ new Map(), slots = [];
@@ -2333,7 +2352,9 @@ var FC = (() => {
     for (const node of slots) {
       const id = node.dataset.messageId;
       const loading = node.matches(marker) || node.closest("[role=progressbar]");
-      const mounted = node.getClientRects().length && !node.closest("[aria-hidden=true]");
+      const hasBox = rowHasLayout(node);
+      if (layout) layout.push({ node, hasBox });
+      const mounted = hasBox && !node.closest("[aria-hidden=true]");
       if (loading || !mounted) {
         if (id || !loading && node.matches(messageLabel) || loading && mounted) pending.add(node);
         continue;
@@ -2418,6 +2439,7 @@ var FC = (() => {
   var changedSinceRead = true;
   var identityChanged = false;
   var observedStart = false;
+  var observedLayout = [];
   var a = new MessengerAdapter();
   function startEvidence(sample) {
     return !!(sample.atBoundary && sample.noLoading && !sample.restricted && sample.earliestTimestamp && (sample.profileHeader || sample.introduction));
@@ -2519,6 +2541,7 @@ var FC = (() => {
     changes?.disconnect();
     sizes?.disconnect();
     changes = sizes = observed = a.scroller = null;
+    observedLayout = [];
     changedSinceRead = true;
     overflow = overflow || removed.length > 0;
     removed = [];
@@ -2565,6 +2588,7 @@ var FC = (() => {
       if (identityChanged || overflow || removed.length) return "Changed";
       if (changedSinceRead) return "Recheck";
       if (a.historyBusy(log)) return "Loading";
+      if (observedLayout.some(({ node, hasBox }) => rowHasLayout(node) !== hasBox)) return "Recheck";
       if (observedStart && !startEvidence(a.sampleHistory(a.messageScroller(log), log, true))) return "Recheck";
       return "None";
     }
@@ -2645,7 +2669,8 @@ var FC = (() => {
     watch(log);
     const sample = a.sampleHistory(box, log, true);
     const gaps = [];
-    const rows = readBatch(log, gaps, reverse ? box : null).map((x) => {
+    observedLayout = [];
+    const rows = readBatch(log, gaps, reverse ? box : null, observedLayout).map((x) => {
       const c = classifyMessageRecord(x);
       const explicit = ["photo", "video", "audio", "voice", "sticker", "gif", "file", "link", "post", "reel", "reply", "forwarded", "edited", "attachment", "audio-call", "video-call", "missed-call", "reaction", "system", "unsent", "deleted"];
       const kind = !c.countable && c.eventKind !== "system" ? c.eventKind : explicit.includes(x.type) ? x.type : x.hint ?? (c.countable ? c.kind === "text" && /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content) ? "emoji" : c.kind : c.eventKind);

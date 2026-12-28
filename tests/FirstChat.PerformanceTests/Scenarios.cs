@@ -105,12 +105,47 @@ static class Scenarios
             throw new InvalidDataException("Recovery from interrupted backup failed");
     }
 
+    static async Task InterruptedEdge(Store db,Frame full,bool child)
+    {
+        var rows=full.Rows;
+        var original=full with {Rows=[rows[0],rows[1],rows[4],rows[5]]};
+        var control=new ScanControl {Delay=(_,_)=>Task.CompletedTask};
+        if(child)
+        {
+            var saved=db.Commit(Checkpoint.New(Thread) with {State="STALLED"},original.Rows,
+                [rows[0].Key,rows[1].Key],latest:[rows[4].Key,rows[5].Key]);
+            var bottom=full with {Rows=rows[4..6],Top=false,Evidence=false};
+            var edge=full with {Rows=rows[..2],Bottom=false,Busy=true,
+                Gaps=[new("m2","m3",null),new("m1","m2","m3")]};
+            await new Counter(new Feed([bottom,bottom,edge]),db,control,p=>{
+                if(p.Session.Rendering?.Length==2 && p.Session.Total==4) Environment.Exit(75);
+            }).Run(saved,false,default);
+            throw new InvalidDataException("Expected interrupted edge");
+        }
+        var held=db.Recent().Single();
+        if(held.Rendering?.Length!=2 || held.Total!=4 || held.Review==null)
+            throw new InvalidDataException("Lost adjacent gaps after interruption");
+        var missing=await new Counter(new Feed([original]),db,control,_=>{}).Run(held,false,default);
+        if(missing.State!="STALLED" || missing.Total!=4 || missing.Rendering?.Length!=2)
+            throw new InvalidDataException("Missing edge was treated as complete");
+        var done=await new Counter(new Feed([full]),db,control,_=>{}).Run(db.Read(held.Id)!,false,default);
+        if(done.State!="COMPLETED" || done.Total!=6 || done.Awaiting!=0 || done.Duplicates!=0 ||
+            !db.MatchesTotals(done) || !db.AllKnown(done.Id,rows[..6].Select(r=>r.Key).ToArray()) ||
+            db.AnyKnown(done.Id,rows[6..].Select(r=>r.Key).ToArray()))
+            throw new InvalidDataException("Wrong IDs on edge recovery");
+    }
+
     public static async Task CrashProbe(string file, bool child)
     {
         if(child && File.Exists(file)) throw new IOException("Expected a fresh fixture.");
         using var db=new Store(file);
         var full=new Frame(Thread, Enumerable.Range(0,10).Select(i=>new Item($"m{i}","You",true,null,"text")).ToArray(),
             true,true,true,false,false);
+        if(Path.GetFileName(file)=="adjacent-edge.db")
+        {
+            await InterruptedEdge(db,full,child);
+            return;
+        }
         if(Path.GetFileName(file) is "range.db" or "conflict.db")
         {
             await InterruptedReview(db,full,child,file,Path.GetFileName(file)=="conflict.db");

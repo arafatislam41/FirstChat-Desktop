@@ -10,6 +10,12 @@ The encrypted conversation uses Messenger's existing display and recovery flow. 
 
 ## Local implementation
 
+Review 07 follows connected loading slots after a visible or temporarily hidden cutoff. It retains the cutoff itself. A one-sided slot can remain unplaced until the saved endpoints are visible again. When the complete saved order is proven but an earlier tuple is still outside the view, up to eight small moves can locate it. A movement alone cannot confirm a missing row. Ordinary prepend checks must still verify the earlier messages. A clipped candidate promoted to a voice note or a larger album needs a second matching observation.
+
+On a narrow Update with no additions, the original tip anchors are retained. If a previous version recorded obligations beyond the saved cutoff, the scanner keeps the partial result and can recommend a separate recount. A new count should be kept separate from the old total.
+
+In the isolated WebView, the reader checks layout again before saving a window. A change in a message's layout visibility requests a new observation, including changes caused by rules outside the transcript. A dated grid row can contain a recovery button. Recognized message content and hidden or quoted controls remain excluded. Visible scrollable dialogs can carry body text or call actions below the fold.
+
 The local branch after v1.0.0 checks each incremental Update window before moving. It merges compatible media observations for overlapping IDs and stops when sender or event evidence conflicts. A rejected final view cannot contribute proposed joins to a later saved-range proof. On startup, a clipped view containing the old cutoff can still require small moves before its left neighbour is visible.
 
 In this branch a timestamp beside an explicit grid alert does not suppress the alert. A recognized message label or ID still excludes the row. In a visible dialog the reader considers laid-out actions below the fold, prioritizing buttons over decorative labels. Before accepting a previously observed start, it checks layout-dependent evidence again. With logging off, the browser omits message text from the response for rows with and without IDs.

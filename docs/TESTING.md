@@ -1,5 +1,17 @@
 # FirstChat Desktop · Windows test record
 
+## Local changes after v1.0.0 · Review 07
+
+On the Review 06 baseline (`4cb346b`), 21 of the first 23 new counter assertions failed. Four cases reopened an incomplete checkpoint as completed. In another test the result was correct but an unnecessary wait was charged. Thirteen new WebView2 checks also failed, including a stylesheet-only row disappearance and missed recovery and call notices.
+
+The final [Review 07 suite](../tests/FirstChat.Tests/Review07Tests.cs) contains 33 cases. All 356 .NET tests passed with zero skips. The local Windows Release build emitted no warnings or errors. All seven abrupt-exit probes passed. The new child process exited with two adjacent incomplete slots saved. Reopening without those IDs held the original four records. When both returned, six IDs were saved once each and four later arrivals remained excluded.
+
+Of 1,500 generated cases, 900 completed on the first pass, 400 after Resume and 200 remained incomplete as intended for route or sender conflicts. The isolated desktop suite passed, including a 48-ID recovery over 11 views. WebView2 tests covered dialog copy and call controls below the fold, timestamped grid buttons, clipped and transparent controls, a floating header and messages hidden and restored through CSS. The browser bundle reproduced byte for byte. Application, test and replay builds used identical core assemblies.
+
+All five delayed WebView2 replays matched the exact set of 100 expected IDs. The two-second case ran in both timing modes. The other delays were 1.35, 5 and 90 seconds. The 90-second run completed in 114.046 seconds with 64 observations and six moves.
+
+These are generated fixtures. No Messenger conversation, Messenger profile or old user database was opened for these tests. Reopening an already inconsistent v1.0.0 checkpoint can still require a separate recount. The tests check that conflicting evidence survives. A previously completed scan that never recorded a missing message cannot be retrospectively certified from its stored total alone.
+
 ## Local changes after v1.0.0 · Review 06
 
 The first 22 [new regression cases](../tests/FirstChat.Tests/Review06Tests.cs) failed against the implementation in the published tag `v1.0.0` (`c462c1e`). They include a stale incremental update after a transcript change and a clipped extra that disappeared during final validation. Six isolated WebView2 assertions also failed on that implementation. They covered recovery notices, a blank profile heading and transfer of an unkeyed row's text with logging off. The text check measured the WebView2 response in memory. It did not establish that text was written to disk.

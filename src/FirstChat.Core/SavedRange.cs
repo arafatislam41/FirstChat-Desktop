@@ -23,8 +23,14 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
         InteriorKey(gap.Left) && InteriorKey(gap.Right);
     // Only a view containing the old endpoint can place a clipped gap on
     // its older side. In that case the ordinary prepend must still prove it.
+    bool BeforeRange(RenderGap gap) => gap.Unplaced &&
+        (gap.Left!=null && earlier.Contains(gap.Left) || gap.Id!=null && earlier.Contains(gap.Id));
+    bool AfterRange(RenderGap gap) => gap.Unplaced && gap.Left!=null && later.Contains(gap.Left) &&
+        (gap.Right==null || later.Contains(gap.Right)) &&
+        (gap.Id==null || !InteriorKey(gap.Id) && !required.Contains(gap.Id)) &&
+        (gap.Replacement==null || !InteriorKey(gap.Replacement) && !required.Contains(gap.Replacement));
     bool VerifyInRange(RenderGap gap) => gap.Unplaced
-        ? gap.Left==null || !earlier.Contains(gap.Left)
+        ? !BeforeRange(gap) && !AfterRange(gap)
         : InsideHistory(gap);
     // Propagate membership from each side independently. Adjacent slots may
     // name one another even though neither has mounted. Their order in the
@@ -37,21 +43,52 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
         bool walking=high>=0 || next.Count>0 && (first>=0 || keys.Any(witnesses.ContainsKey));
         if(first<0 && !walking) return;
         int start=low>=0?low:walking?0:first, end=high>=0?high:walking?keys.Length-1:last;
+        // Follow unmounted adjacent slots out to their nearest visible root.
+        // A repeated ID cannot supply two different neighbours.
+        var chain=new Dictionary<string,RenderGap>();
+        foreach(var g in slots)
+        {
+            if(g.Id==null) continue;
+            if(chain.TryGetValue(g.Id,out var prior) && (prior.Left!=g.Left || prior.Right!=g.Right))
+                throw new CoverageException("Conflicting loading neighbours");
+            chain[g.Id]=g;
+        }
+        int Root(string? key,bool leftward)
+        {
+            int steps=0;
+            while(key!=null)
+            {
+                int position=Array.IndexOf(keys,key);
+                if(position>=0) return position;
+                if(!chain.TryGetValue(key,out var adjacent)) break;
+                if(++steps>chain.Count) throw new CoverageException("Cyclic loading neighbours");
+                key=leftward ? adjacent.Left : adjacent.Right;
+            }
+            return -1;
+        }
         // Even while an endpoint is unmounted, its slot bounds the range.
         // Another gap on the far side of that slot must stay outside too.
         foreach(var slot in slots)
         {
             if(low<0 && slot.Id==oldest && slot.Left!=null)
-                start=Math.Max(start,Array.IndexOf(keys,slot.Left)+1);
+                start=Math.Max(start,Root(slot.Left,true)+1);
             if(high<0 && slot.Id==newest && slot.Right!=null)
             {
-                int outside=Array.IndexOf(keys,slot.Right);
+                int outside=Root(slot.Right,false);
                 if(outside>=0) end=Math.Min(end,outside-1);
             }
         }
         if(start<0 || end<start) return;
         var left=new HashSet<string>();
         var right=new HashSet<string>();
+        if(high<0 && next.ContainsKey(newest)) right.Add(newest);
+        // The leading slot has no mounted predecessor. Allow its ID to
+        // connect a chain, but never infer which side of the oldest ID it is on.
+        bool leftClip=low<0 && !chain.ContainsKey(oldest);
+        if(leftClip)
+            foreach(var slot in slots)
+                if(slot.Left==null && slot.Id!=null && slot.Id!=newest && !later.Contains(slot.Id))
+                    left.Add(slot.Id);
         for(int i=start;i<=end;i++)
         {
             if(earlier.Contains(keys[i]) || later.Contains(keys[i])) continue;
@@ -72,12 +109,18 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
         for(int index=0;index<slots.Length;index++)
         {
             var gap=slots[index];
+            if(leftClip && gap.Left==null && gap.Id!=null && left.Contains(gap.Id) &&
+               gap.Right!=null && right.Contains(gap.Right))
+            {
+                slots[index]=gap with {Unplaced=true};
+                continue;
+            }
             // A missing endpoint is already mandatory. Its outside neighbour
             // cannot be required to occur inside the saved interval.
             if(gap.Id==oldest || gap.Id==newest || gap.Left==null || gap.Right==null ||
                 !left.Contains(gap.Left) || !right.Contains(gap.Right)) continue;
-            int pos=Array.IndexOf(keys,gap.Left);
-            if(low<0 && pos>=0 && (first<0 || pos<first))
+            int from=Root(gap.Left,true);
+            if(low<0 && (first<0 || from<first) || high<0 && from>last)
             {
                 slots[index]=gap with {Unplaced=true};
                 continue;
@@ -187,8 +230,10 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
         return true;
     }
 
+    bool probeOlder;
     Result? Confirm()
     {
+        probeOlder=false;
         if(next.Count!=expected.Count)
             return Stop(ReviewStop.Missing);
         // Joining clipped views proposes edges. Never turn them into original
@@ -267,8 +312,15 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             // Both sightings must be between the same saved neighbours,
             // even if they were seen on different pages or before a restart.
             var proven=Extend([oldest,newest]);
-            if(Outstanding.Any(g=>VerifyInRange(g) && g.Locate(proven)<0))
+            var missing=Outstanding.Where(g=>VerifyInRange(g) && g.Locate(proven)<0).ToArray();
+            if(missing.Length>0)
+            {
+                // An unresolved left clip can lie just above the saved edge.
+                // Only look beyond it after verifying the entire saved order.
+                probeOlder=missing.All(g=>g.Unplaced && (g.Left==null || !proven.Contains(g.Left))) &&
+                    missing.Any(g=>g.Right!=null && proven.Contains(g.Right));
                 return Stop(ReviewStop.Loading);
+            }
         }
         string[]? OrderToSave()
         {
@@ -387,6 +439,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                     var count=candidates.TryGetValue(key,out var lastRead) &&
                         lastRead.Row.Kind==kind && lastRead.Row.PhotoCount==photos ? lastRead.Reads+1 : 1;
                     candidates[key]=(row,count);
+                    repeat |= count<2;
                 }
                 continue;
             }
@@ -431,6 +484,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             return null;
         bool positioned=false, checkedJump=false;
         int attempts=0, retries=0, idle=0, backtracks=0, endReads=0, extraReads=0, bottomReads=0;
+        int olderProbes=0;
         var gaps=new HashSet<RenderGap>();
         int pauseSequence=control.PauseSequence;
         string? lastEnd=null;
@@ -468,25 +522,29 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
             history.ClearReason();
             RenderGap[]? bounded=null;
             if(f.Gaps is {Length:>0})
-                f=f.ExcludeLaterGaps(newest,k=>expected.ContainsKey(k) || required.Contains(k) || pending.Contains(k));
+                f=f.ExcludeLaterGaps(newest,k=>expected.ContainsKey(k) || required.Contains(k) || pending.Contains(k) ||
+                    Outstanding?.Any(g=>g.Id==k || g.Replacement==k)==true);
             if(f.Gaps is {Length:>0})
             {
                 var mounted=f.Rows.Where(row=>row.Stable).Select(row=>row.Key).ToArray();
                 var slots=f.Gaps.Select(g=>g.AsKeys()).ToArray();
-                PreserveNeighbours(slots,mounted);
                 gaps.UnionWith(slots);
                 // On a verified walk from the cutoff, a keyed right clip can
                 // use that cutoff as an upper bound, never as an adjacent ID.
                 // Keep the mounted tuple for local waits so that recovering
                 // this view does not require remounting a distant cutoff.
-                if(next.Count>0 && !mounted.Contains(newest))
-                    bounded=slots.Where(slot=>slot.Right==null && slot.Id!=null && !later.Contains(slot.Id))
-                        .Select(slot=>slot with {Right=newest}).ToArray();
+                bool rightClip=next.Count>0 && !mounted.Contains(newest) && !slots.Any(s=>s.Id==newest);
+                bounded=slots.Select(slot=>rightClip && slot.Right==null && slot.Id!=null && !later.Contains(slot.Id)
+                    ? slot with {Right=newest} : slot).ToArray();
+                PreserveNeighbours(bounded,mounted);
+                for(int i=0;i<bounded.Length;i++)
+                    if(bounded[i].Unplaced && slots[i].Right==null)
+                        bounded[i]=slots[i] with {Unplaced=true};
             }
             if(gaps.Count>256) return Stop(ReviewStop.Loading);
             if(gaps.Count>0)
             {
-                var held=(Outstanding ?? []).Union(gaps.Concat(bounded ?? []).Where(g=>g.Unplaced || InsideHistory(g))).ToArray();
+                var held=(Outstanding ?? []).Union((bounded ?? []).Where(g=>g.Unplaced || InsideHistory(g))).ToArray();
                 if(held.Length>256) return Stop(ReviewStop.Loading);
                 if(held.Length>(Outstanding?.Length ?? 0))
                 {
@@ -644,6 +702,15 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                     {
                         if(!recheckExtras.IsSubsetOf(keys)) return Stop(ReviewStop.Disappeared);
                         var result=Confirm();
+                        if(result==null && probeOlder && !f.Top && olderProbes<8)
+                        {
+                            olderProbes++;
+                            endReads=0;
+                            lastEnd=null;
+                            await history.Move(source,saved.Thread,"careful",ct);
+                            await control.Wait(control.Interval,ct);
+                            continue;
+                        }
                         if(result==null) return null;
                         // A pause or cancellation inside the guard must not
                         // waive an extra whose two endpoints were seen apart.
@@ -654,7 +721,7 @@ internal sealed class SavedRange(IConversationAdapter source, Store original, Ch
                         }
                         if(await history.Guard(source,saved.Thread,ct))
                         {
-                            var remaining=Outstanding?.Where(g=>!VerifyInRange(g)).ToArray();
+                            var remaining=Outstanding?.Where(g=>!VerifyInRange(g) && !AfterRange(g)).ToArray();
                             Outstanding=remaining is {Length:>0} ? remaining : null;
                             return result;
                         }

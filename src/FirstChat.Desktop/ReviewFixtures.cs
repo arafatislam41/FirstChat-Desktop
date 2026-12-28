@@ -326,6 +326,60 @@ internal static class ReviewFixtures
         var unkeyed=await Observe("r[3].removeAttribute('data-message-id')");
         CheckCase(unkeyed.Rows.Any(row=>!row.Stable) && unkeyed.Rows.All(row=>row.Text==null),
             "unkeyed rows stay private across the bridge");
+        foreach(var (body,expected,name) in new (string,HistoryBlock,string)[]{
+            ("<p>Enter your PIN to restore your messages</p><button>Continue</button>",HistoryBlock.Restore,"restore paragraph"),
+            ("<p>Log in to Messenger</p>",HistoryBlock.Login,"login paragraph"),
+            ("<button aria-label='Answer call'>Answer</button>",HistoryBlock.Call,"incoming call"),
+            ("<button data-call-type='video'>Call</button>",HistoryBlock.Call,"video call"),
+            ("<p>মেসেজ পুনরুদ্ধার</p>",HistoryBlock.Restore,"Bengali restore"),
+            ("<div style='opacity:0'><button aria-label='Answer call'>Answer</button></div>",HistoryBlock.None,"transparent call"),
+            ("<div style='overflow:hidden;height:0'><button>Sync now</button></div>",HistoryBlock.None,"collapsed restore")
+        })
+        {
+            var sample=await Observe($$"""
+                document.body.insertAdjacentHTML('afterbegin',`<div role="dialog" style="height:110px;overflow:auto"><div style="height:3000px">Details</div>{{body}}</div>`);
+                """);
+            CheckCase(sample.Block==expected,"scrollable dialog "+name);
+        }
+        foreach(var (body,expected) in new (string,HistoryBlock)[]{
+            ("<button>Enter your PIN to restore</button>",HistoryBlock.Restore),
+            ("<span role='button' aria-label='Restore your messages'>Continue</span>",HistoryBlock.Restore),
+            ("<span>Restore your messages</span>",HistoryBlock.None),
+            ("<blockquote><button>Enter your PIN</button></blockquote>",HistoryBlock.None),
+            ("<div data-message-id='chat'><button>Sync now</button></div>",HistoryBlock.None)
+        })
+        {
+            var grid=await Observe($$"""
+                log.setAttribute('role','grid');
+                log.insertAdjacentHTML('afterbegin',`<div role=row><time datetime="2025-01-01">Jan 1</time><div role=gridcell>{{body}}</div></div>`);
+                """);
+            CheckCase(grid.Block==expected && (expected==HistoryBlock.None || !grid.Evidence),"timestamped grid control "+body);
+        }
+        foreach(var style in new[]{"opacity:0","height:0;overflow:hidden","width:0;overflow:clip","visibility:hidden"})
+        {
+            var suppressed=await Observe($$"""
+                document.body.insertAdjacentHTML('afterbegin','<div role=dialog>Details<div style="{{style}}"><button>Sync now</button></div></div>');
+                """);
+            CheckCase(suppressed.Block==HistoryBlock.None,"invisible dialog subtree "+style);
+        }
+        var transparent=await Observe("""
+            document.body.insertAdjacentHTML('afterbegin','<div role=dialog>Options<button style="opacity:0">Sync now</button></div>');
+            """);
+        CheckCase(transparent.Block==HistoryBlock.None,"transparent dialog button");
+        foreach(string style in new[]{"display:none","visibility:hidden","opacity:0"})
+        {
+            var layoutRows=await Observe("");
+            await host.View.ExecuteScriptAsync("document.styleSheets[0].insertRule('[data-message-id=m3]{"+style+"}',0)");
+            CheckCase(layoutRows.Rows.Length==8 && await host.CheckHistoryAsync(Browser.Fixture,default)==HistoryBlock.Recheck,
+                "layout-only loss of a mounted message requires a new read "+style);
+            var afterStyle=await host.ObserveAsync(Browser.Fixture,default);
+            CheckCase(afterStyle.Gaps is [{Id:"m3"}] && afterStyle.Busy,"layout-hidden row becomes pending "+style);
+            await host.View.ExecuteScriptAsync("document.styleSheets[0].deleteRule(0)");
+            CheckCase(await host.CheckHistoryAsync(Browser.Fixture,default)==HistoryBlock.Recheck,
+                "layout-only return of a hidden row requires a new read "+style);
+        }
+        var overlay=await Observe("log.querySelector('header').style.position='absolute'");
+        CheckCase(!overlay.Evidence,"floating profile overlay cannot prove start");
         await CheckGuardReread(host,CheckCase);
         await CheckAdjacentSlots(host,CheckCase);
         await CheckScrollingResume(host,CheckCase);

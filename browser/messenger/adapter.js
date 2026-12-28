@@ -18,7 +18,7 @@ const excludeNoticeNode=node=>{
   // A timestamp can also belong to a system alert. Keep ordinary dated
   // row text and anything in a labelled or keyed message excluded.
   if (row.querySelector(labelledMessage + ',[data-message-id]')) return true;
-  const alert=node.closest('[role=alert],[role=status],[role=note],[role=banner]');
+  const alert=node.closest('[role=alert],[role=status],[role=note],[role=banner],button,[role=button]');
   return !!row.querySelector('time[datetime]') && !(alert && row.contains(alert));
 };
 const safeText = (element) => normalizeText(element?.innerText || element?.textContent || '');
@@ -37,16 +37,27 @@ export class MessengerAdapter {
     if (!element?.isConnected) return false;
     const box = rectangle(element);
     const style = this.window.getComputedStyle(element);
-    return (
-      box.width > 0 &&
-      box.height > 0 &&
-      box.bottom > 0 &&
-      (allowBelowFold || box.top < this.window.innerHeight) &&
-      box.right > 0 &&
-      box.left < this.window.innerWidth &&
-      style.visibility !== 'hidden' &&
-      style.display !== 'none'
-    );
+    if (box.width<=0 || box.height<=0 || box.right<=0 || box.left>=this.window.innerWidth ||
+        style.visibility!=='visible' || style.display==='none' || Number(style.opacity)===0) return false;
+    const outside=box.bottom<=0 || box.top>=this.window.innerHeight;
+    if (outside && !allowBelowFold) return false;
+    // A scrollable dialog may have real actions beyond the viewport. An
+    // invisible or clipped subtree cannot provide notice or start evidence.
+    let scrollable=false;
+    for(let parent=element.parentElement;parent;parent=parent.parentElement) {
+      const s=this.window.getComputedStyle(parent);
+      if(Number(s.opacity)===0) return false;
+      if(s.overflowX==='visible' && s.overflowY==='visible') continue;
+      const rect=rectangle(parent);
+      if(s.overflowX!=='visible' && parent.clientWidth===0 ||
+         s.overflowY!=='visible' && parent.clientHeight===0) return false;
+      if(/^(hidden|clip)$/.test(s.overflowX) && (box.left>=rect.right || box.right<=rect.left)) return false;
+      if(/^(hidden|clip)$/.test(s.overflowY) && (box.top>=rect.bottom || box.bottom<=rect.top)) return false;
+      if(allowBelowFold && /^(auto|scroll)$/.test(s.overflowY) && parent.scrollHeight>parent.clientHeight)
+        scrollable=true;
+      if(allowBelowFold && parent.matches('[role=dialog],[role=alertdialog]')) break;
+    }
+    return !outside || scrollable;
   }
   currentConversationKey() {
     return this.window.location.pathname.replace(/\/+$/u, '');
@@ -411,7 +422,7 @@ export class MessengerAdapter {
           (!main || !el.matches('[role=alert],[role=status],[role=banner]') ||
            el.closest('main,[role=main]')!==main)) continue;
       if (dialog && [el,...this.all('[aria-label],[data-call-type]',el)].some(n=>
-        !excludeNoticeNode(n) && this.isVisible(n) && (n.hasAttribute('data-call-type') ||
+          !excludeNoticeNode(n) && this.isVisible(n,true) && (n.hasAttribute('data-call-type') ||
         /incoming call|answer call|decline call|end call|incoming (audio|video) call|কল ধরুন|কল শেষ|ইনকামিং কল/i.test(n.getAttribute('aria-label')||''))))
         return 'Call';
       // Give visible controls a separate allowance even after long explanatory copy.
@@ -420,7 +431,7 @@ export class MessengerAdapter {
         ...this.all('[aria-label]:not(button):not([role=button])',el)
       ].filter(n=>!excludeNoticeNode(n) && this.isVisible(n,dialog)).slice(0,32)
         .map(n=>this.noticeText(n,dialog).slice(0,180)).join(' ') : '';
-      const text=this.noticeText(el)+' '+actions;
+      const text=this.noticeText(el,dialog)+' '+actions;
       if (/(?:log|sign) in (?:again|to (?:messenger|facebook))|session (?:has )?expired|আবার লগ ইন|সেশন শেষ/u.test(text))
         return 'Login';
       if (/enter (?:your )?(?:\d[ -]digit )?pin|restore (?:your )?(?:messages|chat|history)|sync now|sync your (?:chat|message)|পিন (?:দিন|লিখুন)|(?:বার্তা|মেসেজ|চ্যাট) পুনরুদ্ধার|এখন সিঙ্ক/u.test(text))
@@ -467,7 +478,7 @@ export class MessengerAdapter {
     if (!first) firstTop = rectangle(transcript).top;
     const pinned = node => {
       for(let el=node;el && el!==transcript;el=el.parentElement)
-        if (['fixed','sticky'].includes(this.window.getComputedStyle(el).position)) return true;
+        if (['fixed','sticky','absolute'].includes(this.window.getComputedStyle(el).position)) return true;
       return false;
     };
     const outsideMessage = node => !excludeNoticeNode(node) && !node.querySelector(messageMarker);

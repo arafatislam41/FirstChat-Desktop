@@ -192,7 +192,9 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     }
                     if (!incremental && f.Gaps is {Length:>0})
                         f=f.ExcludeLaterGaps(cp.Latest.LastOrDefault() ?? snapshotTip,
-                            key=>store.Has(cp.Id,key) || cp.Pending?.Contains(key)==true || cp.Review?.Contains(key)==true);
+                            key=>store.Has(cp.Id,key) || cp.Pending?.Contains(key)==true || cp.Review?.Contains(key)==true ||
+                                cp.StartupPrefix?.Contains(key)==true || cp.StartupExtra?.Contains(key)==true ||
+                                cp.Rendering?.Any(g=>g.Id==key || g.Replacement==key)==true);
                     // A disconnected arrival window cannot extend a frozen snapshot.
                     // Wait for busy content, but do not make its IDs mandatory on disk.
                     if(f.Gaps is {Length:>0} && !incremental &&
@@ -271,7 +273,7 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                     }
                     int tip=Array.IndexOf(keys,snapshotTip);
                     bool clipped=tip>=0 && tip<keys.Length-1 && !f.Top &&
-                        cp.Rendering?.Any(g=>g.Left!=null && !keys.Contains(g.Left) && g.Locate(keys)<0)==true;
+                        cp.Rendering?.Any(g=>(g.Left==null || !keys.Contains(g.Left)) && g.Locate(keys)<0)==true;
                     if(tip<0 || clipped)
                     {
                         ResetReads();
@@ -307,6 +309,12 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                         confirmed = outstandingRows.SelectMany((gap,i) => gap.Id!=null
                             ? gap.Replacement!=null ? new[]{keys[positions[i]],gap.Replacement} : new[]{keys[positions[i]]}
                             : keys[positions[i]..Array.IndexOf(keys,gap.Right)]).Distinct().ToArray();
+                        // Older releases could retain a post-cutoff obligation.
+                        // Never waive it or move the cutoff to make totals agree.
+                        if(!incremental && cp.Latest.Length>0 &&
+                           Array.IndexOf(keys,cp.Latest[^1]) is int frozen && frozen>=0 &&
+                           confirmed.Any(key=>Array.IndexOf(keys,key)>frozen))
+                            return Finish(Stage.STALLED,"Saved evidence extends beyond the cutoff. Keep this result and recount separately.");
                         if (store.AllKnown(cp.Id, confirmed))
                         {
                             if(!await ReadyToSave()) continue;
@@ -786,6 +794,10 @@ public sealed class Counter(IConversationAdapter adapter, Store store, ScanContr
                             StageUpdate();
                             // Windows arrived newest first, each in oldest-first row order.
                             additions.Reverse();
+                            // A narrow initial window must not shrink the verified tip.
+                            if(additions.Count==0) latest=anchor;
+                            else if(latest.Length<Math.Min(3,anchor.Length))
+                                latest=anchor.Concat(additions.Select(row=>row.Key)).TakeLast(3).ToArray();
                             cp = store.Commit(cp with { State = "PROCESSING_MESSAGES", UpdatedOnly = true }, additions,
                                 cp.Previous, names, ct, latest, confirmed, verifiedOrder:[anchor[^1],..additions.Select(x=>x.Key)]);
                             return Finish(Stage.COMPLETED, "New records added. Older edits and deletions were not rechecked.");

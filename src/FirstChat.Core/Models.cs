@@ -30,8 +30,8 @@ public static class Token
 }
 public sealed record RenderGap(string? Left, string? Id, string? Right, string? Replacement = null)
 {
-    // A clipped left neighbour can precede the oldest saved ID. Preserve
-    // its tuple without asserting membership until that endpoint returns.
+    // Clipped neighbours may be outside either saved endpoint. Preserve
+    // the tuple without asserting membership until the endpoint returns.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Unplaced { get; init; }
 
@@ -70,17 +70,61 @@ public record Frame(string Route, Item[] Rows, bool Bottom, bool Top, bool Evide
     {
         if(cutoff==null || Gaps is not {Length:>0}) return this;
         int tip=Array.FindIndex(Rows,x=>x.Stable && x.Key==cutoff);
-        if(tip<0) return this;
-        bool Outside(RenderGap gap)
+        if(Gaps.Length>256) throw new CoverageException("Too many loading slots");
+        RenderGap? hidden=null;
+        if(tip<0)
         {
-            if(gap.Left==null) return false;
-            int left=Array.FindIndex(Rows,x=>x.Id==gap.Left);
-            if(left<tip || gap.Right!=null && Array.FindIndex(Rows,x=>x.Id==gap.Right)<=left) return false;
-            var keys=gap.AsKeys();
-            return (keys.Id==null || !protectedId(keys.Id)) &&
-                (keys.Replacement==null || !protectedId(keys.Replacement));
+            // A keyed slot can itself be the saved cutoff. The first mounted
+            // row on its right bounds all later gaps even if the next slot is
+            // also hidden. Keep the cutoff mandatory independently of arrivals.
+            var matches=Gaps.Where(g=>g.Id!=null && g.AsKeys().Id==cutoff).ToArray();
+            if(matches.Length!=1 || matches[0].Right==null) return this;
+            hidden=matches[0];
+            var cursor=hidden;
+            for(int i=0;cursor.Right!=null;i++)
+            {
+                if(i>=Gaps.Length) throw new CoverageException("Cyclic loading slots");
+                int right=Array.FindIndex(Rows,x=>x.Id==cursor.Right);
+                if(right>=0)
+                {
+                    if(hidden.Left!=null && Array.FindIndex(Rows,x=>x.Id==hidden.Left)>=right) return this;
+                    tip=right-1;
+                    break;
+                }
+                var next=Gaps.Where(s=>s.Id==cursor.Right && s.Left==cursor.Id).ToArray();
+                if(next.Length!=1) return this;
+                cursor=next[0];
+                if(cursor.Right==null) tip=Rows.Length-1;
+            }
         }
-        var kept=Gaps.Where(gap=>!Outside(gap)).ToArray();
+        // Only follow reciprocal links from a visible cutoff or a later row.
+        // An unmounted neighbour is not by itself proof of a later arrival.
+        var after=Rows.Skip(hidden==null?tip:tip+1).Where(r=>r.Stable).Select(r=>r.Id!).ToHashSet();
+        if(hidden!=null) after.Add(hidden.Id!);
+        var preceding=Rows.Take(tip+1).Where(r=>r.Stable).Select(r=>r.Id!).ToHashSet();
+        var outside=new HashSet<RenderGap>();
+        bool advanced;
+        do
+        {
+            advanced=false;
+            foreach(var gap in Gaps)
+            {
+                if(outside.Contains(gap) || gap.Left==null || !after.Contains(gap.Left)) continue;
+                if(gap.Right!=null)
+                {
+                    int right=Array.FindIndex(Rows,x=>x.Id==gap.Right);
+                    if(right>=0 && right<=Math.Max(tip,Array.FindIndex(Rows,x=>x.Id==gap.Left))) continue;
+                    if(right<0 && (gap.Id==null || !Gaps.Any(s=>s.Id==gap.Right && s.Left==gap.Id))) continue;
+                }
+                var keys=gap.AsKeys();
+                if(keys.Id!=null && (preceding.Contains(gap.Id!) || protectedId(keys.Id)) ||
+                    keys.Replacement!=null && (preceding.Contains(gap.Replacement!) || protectedId(keys.Replacement))) continue;
+                outside.Add(gap);
+                if(gap.Id!=null) advanced|=after.Add(gap.Id);
+            }
+        } while(advanced);
+        var kept=Gaps.Where(gap=>!outside.Contains(gap))
+            .Select(gap=>gap==hidden ? gap with {Right=null} : gap).ToArray();
         return this with { Gaps=kept, Busy=Busy && (kept.Length>0 || !GapOnly) };
     }
 }

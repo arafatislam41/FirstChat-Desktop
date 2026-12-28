@@ -1,6 +1,6 @@
 import {MessengerAdapter} from './messenger/adapter.js'
 import {FirstChatRunner} from './engine/runner.js'
-import {readBatch} from './live/scan.js'
+import {readBatch,rowHasLayout} from './live/scan.js'
 import {classifyMessageRecord} from './analytics/count-policy.js'
 import {state} from './storage/storage-manager.js'
 
@@ -8,6 +8,7 @@ let observed, changes, sizes, last=0, lastMove=0, removed=[], overflow=false
 let changedSinceRead=true
 let identityChanged=false
 let observedStart=false
+let observedLayout=[]
 const a=new MessengerAdapter()
 function startEvidence(sample){
   return !!(sample.atBoundary && sample.noLoading && !sample.restricted &&
@@ -99,6 +100,7 @@ function detach(){
  changes?.disconnect()
  sizes?.disconnect()
  changes=sizes=observed=a.scroller=null
+ observedLayout=[]
  changedSinceRead=true
  // A disappearing transcript must not silently discard removal evidence.
  overflow=overflow||removed.length>0
@@ -135,6 +137,7 @@ export function run(q){
     if(identityChanged || overflow || removed.length)return 'Changed'
     if(changedSinceRead)return 'Recheck'
     if(a.historyBusy(log))return 'Loading'
+    if(observedLayout.some(({node,hasBox})=>rowHasLayout(node)!==hasBox))return 'Recheck'
     // Image decoding or a layout change can invalidate a profile header
     // even when no observed DOM attribute changed.
     if(observedStart && !startEvidence(a.sampleHistory(a.messageScroller(log),log,true)))return 'Recheck'
@@ -195,7 +198,8 @@ export function run(q){
  watch(log)
  const sample=a.sampleHistory(box,log,true)
  const gaps=[]
- const rows=readBatch(log,gaps,reverse?box:null).map(x=>{
+ observedLayout=[]
+ const rows=readBatch(log,gaps,reverse?box:null,observedLayout).map(x=>{
     const c=classifyMessageRecord(x)
     const explicit=['photo','video','audio','voice','sticker','gif','file','link','post','reel','reply','forwarded','edited','attachment','audio-call','video-call','missed-call','reaction','system','unsent','deleted']
     const kind=!c.countable && c.eventKind!=='system'?c.eventKind:explicit.includes(x.type)?x.type:x.hint??(c.countable?c.kind==='text'&&/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(x.content)?'emoji':c.kind:c.eventKind)
