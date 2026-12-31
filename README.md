@@ -143,4 +143,4 @@ dotnet run --project src/FirstChat.Desktop
 
 [Report a bug](https://github.com/arafatislam41/FirstChat-Desktop/issues/new/choose) using synthetic examples. Never upload private chats, screenshots, tokens, PINs or browser profiles.
 
-Maintained by [Md. Arafat Islam](https://github.com/arafatislam41). Independent of Meta, Facebook and Messenger. [Original FirstChat extension](https://github.com/arafatislam41/FirstChat).
+Maintained by [Md. Arafat Islam](https://github.com/arafatislam41). Independent of Meta, Facebook and Messenger.
